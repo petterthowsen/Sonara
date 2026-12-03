@@ -340,6 +340,13 @@ pub enum AudioCommand {
         instance_id: ClipInstanceId,
         reverse: bool,
     },
+    /// Set an audio clip instance's fade-in and fade-out lengths in ticks (spec 058).
+    UpdateClipInstanceFades {
+        track_id: TrackId,
+        instance_id: ClipInstanceId,
+        fade_in_ticks: Tick,
+        fade_out_ticks: Tick,
+    },
     /// Set an audio clip's stretch mode and tempo (BPM of the material) and re-seat its instances.
     SetClipTiming {
         clip_id: ClipId,
@@ -1113,6 +1120,18 @@ fn dispatch(
             instance_id,
             reverse,
         } => clip::update_clip_instance_reverse(state, track_id, instance_id, reverse),
+        AudioCommand::UpdateClipInstanceFades {
+            track_id,
+            instance_id,
+            fade_in_ticks,
+            fade_out_ticks,
+        } => clip::update_clip_instance_fades(
+            state,
+            track_id,
+            instance_id,
+            fade_in_ticks,
+            fade_out_ticks,
+        ),
         AudioCommand::SetClipTiming { clip_id, mode, bpm } => {
             clip::set_clip_timing(state, clip_id, mode, bpm)
         }

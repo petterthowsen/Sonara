@@ -230,6 +230,20 @@ pub(super) fn route(parts: &[&str], args: &[OscType], cx: &mut RouteCtx) -> Resu
                 reverse: reverse != 0,
             })?;
         }
+        ["track", track_id_str, "instance", instance_id_str, "set_fades"] => {
+            let track_id: usize = segment(cx.addr, track_id_str)?;
+            let (fade_in, fade_out) = (a.int(0)?, a.int(1)?);
+            info!(
+                "Set instance {} fades: in={} out={}",
+                instance_id_str, fade_in, fade_out
+            );
+            cx.commands.send(AudioCommand::UpdateClipInstanceFades {
+                track_id,
+                instance_id: instance_id_str.to_string(),
+                fade_in_ticks: (fade_in as i64).max(0),
+                fade_out_ticks: (fade_out as i64).max(0),
+            })?;
+        }
         _ => return Ok(false),
     }
     Ok(true)

@@ -561,10 +561,73 @@ pub(super) fn update_clip_instance_reverse(
     }
 }
 
+/// Set a clip instance's fade lengths (spec 058). Negative lengths clamp to 0; overlap is
+/// resolved by the render (`ClipInstance::fade_gain`).
+pub(super) fn update_clip_instance_fades(
+    state: &mut EngineState,
+    track_id: TrackId,
+    instance_id: ClipInstanceId,
+    fade_in_ticks: Tick,
+    fade_out_ticks: Tick,
+) {
+    if let Some(track) = state.tracks.get_mut(&track_id) {
+        if let Some(instance) = track
+            .clip_instances
+            .iter_mut()
+            .find(|i| i.id == instance_id)
+        {
+            instance.fade_in_ticks = fade_in_ticks.max(0);
+            instance.fade_out_ticks = fade_out_ticks.max(0);
+            info!(
+                "ClipInstance {} fades updated: in={} out={}",
+                instance_id, instance.fade_in_ticks, instance.fade_out_ticks
+            );
+        } else {
+            warn!(
+                "ClipInstance {} not found on track {}",
+                instance_id, track_id
+            );
+        }
+    } else {
+        warn!("Track not found for update instance fades: {}", track_id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::audio::commands::{process_command, AudioCommand, CommandEffects};
     use crate::audio::state::EngineState;
+
+    #[test]
+    fn update_clip_instance_fades_sets_and_clamps() {
+        use crate::audio::clip::ClipInstance;
+        use crate::audio::track::Track;
+        let mut state = EngineState::default();
+        let mut track = Track::new(2, 2);
+        track
+            .clip_instances
+            .push(ClipInstance::new("i".to_string(), "c".to_string(), 0, 1920));
+        state.tracks.insert(2, track);
+        let mut effects = CommandEffects::default();
+        let mut set = |state: &mut EngineState, fade_in, fade_out| {
+            process_command(
+                state,
+                AudioCommand::UpdateClipInstanceFades {
+                    track_id: 2,
+                    instance_id: "i".to_string(),
+                    fade_in_ticks: fade_in,
+                    fade_out_ticks: fade_out,
+                },
+                64,
+                &mut effects,
+            );
+            let inst = &state.tracks[&2].clip_instances[0];
+            (inst.fade_in_ticks, inst.fade_out_ticks)
+        };
+        assert_eq!(set(&mut state, 240, 480), (240, 480));
+        assert_eq!(set(&mut state, -5, 96), (0, 96));
+        assert_eq!(set(&mut state, 10, -1), (10, 0));
+    }
 
     #[test]
     fn clip_note_command_stores_float_values() {

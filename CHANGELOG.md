@@ -12,6 +12,8 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ### Added
 
+- Audio clips have fade-in and fade-out handles (spec 058): hover an audio clip and drag the small square in its top-left or top-right corner to fade it in or out. The fade curve is drawn on the clip, the length shows as time while you hover or drag, and the fade is heard in playback and in exports. Projects imported from DAWproject with fades now play them.
+- Normalize in the clip context menu (audio clips): sets each selected clip's gain so the loudest sample of its source file reaches 0 dBFS, as one undo step.
 - The engine and UI can use another port pair when something else holds 7000: run the UI with `SONARA_ENGINE_PORT=7100` (it uses 7100/7101 and starts the engine with `--port 7100`), or start the engine by hand with `engine --port 7100`.
 
 ## [0.3.0-beta.1] - 2026-10-28

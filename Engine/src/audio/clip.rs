@@ -134,6 +134,10 @@ pub struct ClipInstance {
     /// Raw mode: loop start and length in source frames, computed when the instance is seated
     /// so the audio callback needs no tempo-map search per frame.
     pub raw_loop_frames: (f64, f64),
+    /// Audio clips: fade-in length in ticks, measured from the instance's start edge (spec 058).
+    pub fade_in_ticks: Tick,
+    /// Audio clips: fade-out length in ticks, measured back from the instance's end edge.
+    pub fade_out_ticks: Tick,
 }
 
 impl ClipInstance {
@@ -159,7 +163,41 @@ impl ClipInstance {
             reverse: false,
             playback_position: None,
             raw_loop_frames: (0.0, 0.0),
+            fade_in_ticks: 0,
+            fade_out_ticks: 0,
         }
+    }
+
+    /// Whether either fade is set, so the render can skip `fade_gain` for unfaded instances.
+    pub fn has_fades(&self) -> bool {
+        self.fade_in_ticks > 0 || self.fade_out_ticks > 0
+    }
+
+    /// Fade gain at `pos_ticks` into the instance (fractional ticks, measured from the start
+    /// edge). Quarter-sine curve: `sin(t·π/2)` across the fade-in, `cos(t·π/2)` across the
+    /// fade-out. When the fades together exceed the instance, both shrink in proportion so they
+    /// meet. Pure arithmetic: safe on the audio thread.
+    pub fn fade_gain(&self, pos_ticks: f64) -> f32 {
+        let duration = self.duration_ticks.max(0) as f64;
+        let mut fade_in = self.fade_in_ticks.max(0) as f64;
+        let mut fade_out = self.fade_out_ticks.max(0) as f64;
+        let total = fade_in + fade_out;
+        if total > duration && total > 0.0 {
+            let scale = duration / total;
+            fade_in *= scale;
+            fade_out *= scale;
+        }
+        let mut gain = 1.0f64;
+        if fade_in > 0.0 && pos_ticks < fade_in {
+            let t = (pos_ticks / fade_in).clamp(0.0, 1.0);
+            gain *= (t * std::f64::consts::FRAC_PI_2).sin();
+        }
+        let out_start = duration - fade_out;
+        if fade_out > 0.0 && pos_ticks > out_start {
+            let t = ((pos_ticks - out_start) / fade_out).clamp(0.0, 1.0);
+            gain *= (t * std::f64::consts::FRAC_PI_2).cos();
+        }
+        gain as f32
     }
 
     pub fn end_tick(&self) -> Tick {
@@ -368,6 +406,69 @@ mod tests {
             AudioPlayback::reverse_source_frame(pos, 100_000.0),
             99_999.0 - 24_000.0
         );
+    }
+
+    fn faded(duration: Tick, fade_in: Tick, fade_out: Tick) -> ClipInstance {
+        let mut inst = ClipInstance::new("i".to_string(), "c".to_string(), 0, duration);
+        inst.fade_in_ticks = fade_in;
+        inst.fade_out_ticks = fade_out;
+        inst
+    }
+
+    #[test]
+    fn fade_gain_no_fades_is_unity() {
+        let inst = faded(960, 0, 0);
+        assert!(!inst.has_fades());
+        for pos in [0.0, 0.5, 480.0, 959.9] {
+            assert_eq!(inst.fade_gain(pos), 1.0);
+        }
+    }
+
+    #[test]
+    fn fade_gain_endpoints_and_midpoint() {
+        let inst = faded(1_000, 100, 200);
+        assert!(inst.has_fades());
+        assert_eq!(inst.fade_gain(0.0), 0.0);
+        assert!((inst.fade_gain(100.0) - 1.0).abs() < 1e-6);
+        assert_eq!(inst.fade_gain(500.0), 1.0);
+        assert!((inst.fade_gain(800.0) - 1.0).abs() < 1e-6);
+        assert!(inst.fade_gain(1_000.0).abs() < 1e-6);
+        // Quarter sine: half way through either fade is -3 dB
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((inst.fade_gain(50.0) - half).abs() < 1e-4);
+        assert!((inst.fade_gain(900.0) - half).abs() < 1e-4);
+    }
+
+    #[test]
+    fn fade_gain_is_monotonic_inside_fades() {
+        let inst = faded(1_000, 300, 300);
+        let mut prev = -1.0f32;
+        for i in 0..=3_000 {
+            let g = inst.fade_gain(i as f64 * 0.1);
+            assert!(g >= prev, "fade-in not rising at {i}");
+            prev = g;
+        }
+        let mut prev = 2.0f32;
+        for i in 7_000..=10_000 {
+            let g = inst.fade_gain(i as f64 * 0.1);
+            assert!(g <= prev, "fade-out not falling at {i}");
+            prev = g;
+        }
+    }
+
+    #[test]
+    fn fade_gain_overlap_shrinks_in_proportion() {
+        // 0.8 + 0.8 of a 1.0 instance: both scale to 0.5 and meet in the middle
+        let inst = faded(1_000, 800, 800);
+        assert_eq!(inst.fade_gain(0.0), 0.0);
+        assert!(inst.fade_gain(1_000.0).abs() < 1e-6);
+        let mid = inst.fade_gain(500.0);
+        assert!((mid - 1.0).abs() < 1e-6, "{mid}");
+        assert!(inst.fade_gain(400.0) < mid && inst.fade_gain(600.0) < mid);
+        // Unequal fades keep their ratio: 600 + 200 of a 400 instance -> 300 + 100
+        let inst = faded(400, 600, 200);
+        assert!((inst.fade_gain(300.0) - 1.0).abs() < 1e-6);
+        assert!((inst.fade_gain(150.0) - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4);
     }
 
     #[test]

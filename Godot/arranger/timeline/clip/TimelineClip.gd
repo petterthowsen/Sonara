@@ -18,6 +18,11 @@ signal open_in_editor_requested(clip_ui: TimelineClip)  # Double-click on the cl
 
 @onready var clip_renderer: MidiclipRenderer = $ClipRenderer
 @onready var waveform_view: WaveformView = $ClipRenderer/Waveform
+## Draws the audio fade curves and handles above the waveform (spec 058).
+@onready var fade_overlay: Control = %FadeOverlay
+
+## Tooltip text for fade handles. Preloaded so a stale global class cache can't break it.
+const FadeLabelScript := preload("res://arranger/timeline/clip/FadeLabel.gd")
 
 # Data binding
 var clip_instance: ClipInstance = null:  # The instance we're displaying
@@ -148,6 +153,23 @@ var _loop_boundaries: PackedInt32Array = PackedInt32Array()
 ## Cap on waveform views per clip; passes beyond it show no waveform.
 const MAX_LOOP_WAVEFORMS := 64
 
+## Audio fades (spec 058): square handles in the top corners of the body, below the header.
+const FADE_HANDLE_SIZE := 9.0
+## Extra pixels around a fade handle that still grab it.
+const FADE_HANDLE_GRAB := 2.0
+## Segments per drawn fade curve.
+const FADE_CURVE_POINTS := 24
+## "in" or "out" while a fade handle is dragged, else "".
+var _fade_drag: String = ""
+## Fades as [in, out] when the drag started, for clamping and the undo step.
+var _fade_drag_start: Array = []
+var _fade_drag_press_x: float = 0.0
+## Fade handle under the pointer ("in", "out" or "").
+var _fade_hover: String = ""
+var _fade_tooltip: ValueTooltip = null
+## Theme primary accent for the fade handles, cached outside the draw loop.
+var _fade_accent := Color("#624d99")
+
 ## Name shown in the scene editor, where no clip is bound. Ignored at runtime.
 @export var preview_name: String = "Clip name":
 	set(value):
@@ -178,6 +200,10 @@ func _ready() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	
 	clip_renderer.clip_instance = clip_instance
+	if fade_overlay:
+		fade_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fade_overlay.draw.connect(_draw_fade_overlay)
+	_refresh_fade_accent()
 	_layout_clip_renderer()
 	_apply_note_color()
 	_bind_grid_helper()
@@ -317,6 +343,7 @@ func _unbind_grid_helper() -> void:
 ## Repitch and Stretch follow the clip tempo.
 func _update_waveform() -> void:
 	_update_loop_overlay()
+	_queue_fade_redraw()
 	if waveform_view == null:
 		return
 	var clip: Clip = clip_instance.clip if clip_instance else null
@@ -515,8 +542,10 @@ func _update_from_clip_instance() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:
 		queue_redraw()
+		_queue_fade_redraw()
 	elif what == NOTIFICATION_THEME_CHANGED:
 		_shape_name()
+		_refresh_fade_accent()
 		queue_redraw()
 
 
@@ -684,6 +713,7 @@ func _update_style() -> void:
 	"""Trigger redraw to update visual appearance."""
 	_layout_clip_renderer()
 	queue_redraw()
+	_queue_fade_redraw()
 
 # ============================================================================
 # RESIZE HELPERS
@@ -705,7 +735,9 @@ func _update_cursor_for_position(local_pos: Vector2) -> void:
 		mouse_default_cursor_shape = CURSOR_HSIZE
 	else:
 		var edge = _get_edge_at_position(local_pos)
-		if edge != "" or _loop_boundary_pass_at(local_pos.x) > 0 or _loop_drag_pass > 0:
+		if _fade_drag != "" or _fade_handle_at(local_pos) != "":
+			mouse_default_cursor_shape = CURSOR_HSIZE
+		elif edge != "" or _loop_boundary_pass_at(local_pos.x) > 0 or _loop_drag_pass > 0:
 			mouse_default_cursor_shape = CURSOR_HSIZE
 		else:
 			mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -728,6 +760,7 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var local_pos = get_local_mouse_position()
 		_update_cursor_for_position(local_pos)
+		_update_fade_hover(local_pos)
 
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
@@ -742,10 +775,15 @@ func _gui_input(event: InputEvent) -> void:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				var local_pos = get_local_mouse_position()
+				# Fade handles sit in the top corners, over the edge zones: test them first
+				var fade_kind := _fade_handle_at(local_pos)
 				var edge = _get_edge_at_position(local_pos)
 				var boundary_pass := _loop_boundary_pass_at(local_pos.x) if edge == "" else 0
 
-				if boundary_pass > 0:
+				if fade_kind != "":
+					_begin_fade_drag(fade_kind)
+					accept_event()
+				elif boundary_pass > 0:
 					_loop_drag_start_state = clip_instance.get_loop_state()
 					_begin_loop_drag(boundary_pass)
 					if Sonara.editor:
@@ -792,7 +830,10 @@ func _gui_input(event: InputEvent) -> void:
 					accept_event()
 			else:
 				# End resize or drag
-				if _loop_drag_pass > 0:
+				if _fade_drag != "":
+					_finish_fade_drag()
+					accept_event()
+				elif _loop_drag_pass > 0:
 					_finish_loop_drag()
 					accept_event()
 				elif is_resizing:
@@ -808,6 +849,10 @@ func _gui_input(event: InputEvent) -> void:
 						exclusive_click_requested.emit(self)
 					is_dragging = false
 					accept_event()
+
+	elif event is InputEventMouseMotion and _fade_drag != "" and clip_instance and timeline:
+		_drag_fade()
+		accept_event()
 
 	elif event is InputEventMouseMotion and _loop_drag_pass > 0 and clip_instance and timeline:
 		_drag_loop_point(event.shift_pressed)
@@ -974,7 +1019,203 @@ func _on_mouse_entered() -> void:
 func _on_mouse_exited() -> void:
 	"""Handle mouse exiting the clip."""
 	set_hovered(false)
+	if _fade_drag == "":
+		_set_fade_hover("")
 
 
 func _add_padding_to_clip(padding_ticks: int) -> void:
 	ClipEdgeEdits.pad_clip(clip_instance, padding_ticks)
+
+
+# ============================================================================
+# FADES (spec 058)
+# ============================================================================
+
+func _is_audio_clip() -> bool:
+	return clip_instance != null and clip_instance.clip != null \
+			and clip_instance.clip.type == Clip.ClipType.AUDIO
+
+
+func _queue_fade_redraw() -> void:
+	if fade_overlay:
+		fade_overlay.queue_redraw()
+
+
+func _refresh_fade_accent() -> void:
+	var theme := ThemeDB.get_project_theme()
+	if theme != null and theme.has_color(&"accent_primary", &"Sonara"):
+		_fade_accent = UiColors.role(&"accent_primary")
+	_queue_fade_redraw()
+
+
+## Fade lengths in pixels as drawn, shrunk in proportion when they overlap (as the engine plays them).
+func _fade_widths_px() -> Vector2:
+	if clip_instance == null or clip_instance.duration_ticks <= 0:
+		return Vector2.ZERO
+	var duration := float(clip_instance.duration_ticks)
+	var fade_in := float(maxi(0, clip_instance.fade_in_ticks))
+	var fade_out := float(maxi(0, clip_instance.fade_out_ticks))
+	var total := fade_in + fade_out
+	if total > duration:
+		fade_in *= duration / total
+		fade_out *= duration / total
+	return Vector2(fade_in, fade_out) * (size.x / duration)
+
+
+## Fade handle rects in local coordinates, keyed "in" / "out". Audio clips only, none when the
+## clip is narrower than three handles; each shows on hover, while dragging, or when its fade is
+## set. A handle is centred on its fade's end, held inside the clip (the corner for a zero fade).
+func fade_handle_rects() -> Dictionary:
+	var rects := {}
+	if not _is_audio_clip() or size.x < 3.0 * FADE_HANDLE_SIZE \
+			or size.y < header_height + FADE_HANDLE_SIZE + 2.0:
+		return rects
+	var widths := _fade_widths_px()
+	var half := FADE_HANDLE_SIZE * 0.5
+	var box := Vector2.ONE * FADE_HANDLE_SIZE
+	var y := header_height + 1.0
+	var show_all := is_hovered or _fade_drag != ""
+	if show_all or clip_instance.fade_in_ticks > 0:
+		var x := clampf(widths.x, half + 1.0, size.x - half - 1.0)
+		rects["in"] = Rect2(Vector2(x - half, y), box)
+	if show_all or clip_instance.fade_out_ticks > 0:
+		var x := clampf(size.x - widths.y, half + 1.0, size.x - half - 1.0)
+		rects["out"] = Rect2(Vector2(x - half, y), box)
+	return rects
+
+
+## The fade handle under local position `pos` ("in", "out"), or "".
+func _fade_handle_at(pos: Vector2) -> String:
+	var rects := fade_handle_rects()
+	for kind in ["in", "out"]:
+		if rects.has(kind) and (rects[kind] as Rect2).grow(FADE_HANDLE_GRAB).has_point(pos):
+			return kind
+	return ""
+
+
+## Tooltip text for fade `kind` ("in" / "out"): its length as time through the tempo map.
+func fade_tooltip_text(kind: String) -> String:
+	if clip_instance == null:
+		return ""
+	var ticks := clip_instance.fade_in_ticks if kind == "in" else clip_instance.fade_out_ticks
+	var gh: GridHelper = timeline.grid_helper if timeline else null
+	var seconds := 0.0
+	if gh:
+		if kind == "in":
+			var start := clip_instance.start_ticks
+			seconds = gh.ticks_to_seconds(start + ticks) - gh.ticks_to_seconds(start)
+		else:
+			var end := clip_instance.get_end_ticks()
+			seconds = gh.ticks_to_seconds(end) - gh.ticks_to_seconds(end - ticks)
+	else:
+		seconds = float(ticks) / 960.0 * 0.5  # 120 BPM at 960 PPQ
+	return FadeLabelScript.text(kind, seconds)
+
+
+## Fades as Vector2i(in, out) after dragging fade `kind` by `delta_ticks` from `start` ([in, out]).
+## The dragged fade stays between 0 and `duration` minus the other fade; the other is kept.
+static func dragged_fades(kind: String, start: Array, delta_ticks: int, duration: int) -> Vector2i:
+	var fade_in: int = mini(int(start[0]), duration)
+	var fade_out: int = mini(int(start[1]), duration)
+	if kind == "in":
+		fade_in = clampi(int(start[0]) + delta_ticks, 0, maxi(0, duration - fade_out))
+	else:
+		fade_out = clampi(int(start[1]) - delta_ticks, 0, maxi(0, duration - fade_in))
+	return Vector2i(fade_in, fade_out)
+
+
+func _begin_fade_drag(kind: String) -> void:
+	_fade_drag = kind
+	_fade_drag_start = clip_instance.get_fades()
+	_fade_drag_press_x = get_local_mouse_position().x
+	_set_fade_hover(kind)
+	_show_fade_tooltip(kind)
+
+
+## Follow the pointer live (heard in playback); fades don't snap to the grid.
+func _drag_fade() -> void:
+	var delta: int = timeline.pixels_to_ticks(get_local_mouse_position().x - _fade_drag_press_x)
+	var fades := dragged_fades(_fade_drag, _fade_drag_start, delta, clip_instance.duration_ticks)
+	clip_instance.set_fades(fades.x, fades.y)
+	_show_fade_tooltip(_fade_drag)
+	_queue_fade_redraw()
+
+
+## Record the fade drag as one undo step.
+func _finish_fade_drag() -> void:
+	var kind := _fade_drag
+	_fade_drag = ""
+	var new_fades := clip_instance.get_fades()
+	if new_fades != _fade_drag_start:
+		HistoryUtil.record(PropertyCommand.new("Fade In" if kind == "in" else "Fade Out",
+				clip_instance, "set_fades", _fade_drag_start, new_fades).set_unpack_array())
+	_fade_drag_start = []
+	_set_fade_hover(_fade_handle_at(get_local_mouse_position()))
+	if _fade_hover == "" and _fade_tooltip:
+		_fade_tooltip.visible = false
+	_queue_fade_redraw()
+
+
+## Track the hovered fade handle and show or hide its tooltip.
+func _update_fade_hover(local_pos: Vector2) -> void:
+	if _fade_drag != "":
+		return
+	_set_fade_hover(_fade_handle_at(local_pos))
+
+
+func _set_fade_hover(kind: String) -> void:
+	if kind == _fade_hover:
+		return
+	_fade_hover = kind
+	if kind == "":
+		if _fade_tooltip:
+			_fade_tooltip.visible = false
+	else:
+		_show_fade_tooltip(kind)
+	_queue_fade_redraw()
+
+
+func _show_fade_tooltip(kind: String) -> void:
+	var rects := fade_handle_rects()
+	if not rects.has(kind):
+		return
+	if _fade_tooltip == null:
+		_fade_tooltip = ValueTooltip.attach(self)
+	_fade_tooltip.set_text(fade_tooltip_text(kind))
+	_fade_tooltip.visible = true
+	_fade_tooltip.place_above(get_global_transform() * (rects[kind] as Rect2))
+
+
+## Dim the area above each fade curve, draw the curve, then the handles.
+func _draw_fade_overlay() -> void:
+	if not _is_audio_clip() or size.x <= 0.0:
+		return
+	var top := header_height
+	var bottom := size.y - 1.0
+	if bottom - top < 2.0:
+		return
+	var widths := _fade_widths_px()
+	if widths.x >= 0.5:
+		_draw_fade_curve(0.0, widths.x, true, top, bottom)
+	if widths.y >= 0.5:
+		_draw_fade_curve(size.x - widths.y, size.x, false, top, bottom)
+	var rects := fade_handle_rects()
+	var active := _fade_drag if _fade_drag != "" else _fade_hover
+	for kind in rects:
+		var rect: Rect2 = rects[kind]
+		fade_overlay.draw_rect(rect, Color.WHITE if kind == active else _fade_accent.lightened(0.35))
+		fade_overlay.draw_rect(rect, Color(0, 0, 0, 0.6), false, 1.0)
+
+
+## One quarter-sine fade from x0 to x1 (rising: silence to full, else full to silence), as the
+## engine plays it, with the area above the curve dimmed.
+func _draw_fade_curve(x0: float, x1: float, rising: bool, top: float, bottom: float) -> void:
+	var curve := PackedVector2Array()
+	for i in FADE_CURVE_POINTS + 1:
+		var t := float(i) / FADE_CURVE_POINTS
+		var g := sin(t * PI * 0.5) if rising else cos(t * PI * 0.5)
+		curve.append(Vector2(lerpf(x0, x1, t), bottom - g * (bottom - top)))
+	var shade := curve.duplicate()
+	shade.append(Vector2(x0, top) if rising else Vector2(x1, top))
+	fade_overlay.draw_colored_polygon(shade, Color(0, 0, 0, 0.35))
+	fade_overlay.draw_polyline(curve, Color(1, 1, 1, 0.75), 1.0, true)

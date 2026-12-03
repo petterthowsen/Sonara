@@ -11,6 +11,7 @@ static var logger := Log.make("ClipContextMenu")
 @onready var mute_toggle: Button = $VBoxContainer/Header/MuteToggle
 @onready var loop_toggle: Button = $VBoxContainer/Header/LoopToggle
 @onready var reverse_checkbox: CheckButton = $VBoxContainer/ReverseCheckbox
+@onready var normalize: Button = %Normalize
 @onready var cut: Button = $VBoxContainer/CutCopy/Cut
 @onready var copy: Button = $VBoxContainer/CutCopy/Copy
 @onready var split: Button = $VBoxContainer/Split
@@ -50,6 +51,8 @@ func _ready() -> void:
 		reverse_checkbox.toggled.connect(_on_reverse_toggled)
 	if is_instance_valid(mute_toggle):
 		mute_toggle.toggled.connect(_on_mute_toggled)
+	if is_instance_valid(normalize):
+		normalize.pressed.connect(_on_normalize_pressed)
 	if is_instance_valid(split):
 		split.pressed.connect(_on_split_pressed)
 	if is_instance_valid(merge):
@@ -182,6 +185,14 @@ func bind_to_instances(instances: Array[ClipInstance]) -> void:
 			all_reverse = all_reverse and inst.reverse_enabled
 		reverse_checkbox.set_pressed_no_signal(all_reverse)
 
+	# Normalize reads the source peak: audio-only selections, disabled until a peak is known.
+	if normalize:
+		normalize.visible = _all_audio()
+		var any_peak := false
+		for inst in selected_instances:
+			any_peak = any_peak or not is_nan(inst.normalize_gain_db())
+		normalize.disabled = not any_peak
+
 	# Enable/disable Make Unique: enable if ANY selected instance shares its clip
 	var can_make_unique = false
 	if Sonara and Sonara.editor and Sonara.editor.project:
@@ -246,6 +257,34 @@ func _on_reverse_toggled(enabled: bool) -> void:
 			"Reverse Clip" if enabled else "Unreverse Clip", inst,
 			"set_reverse_enabled", inst.reverse_enabled, enabled))
 	HistoryUtil.execute_many("Reverse Clips" if enabled else "Unreverse Clips", cmds)
+
+
+## True when the selection is non-empty and every instance is an audio clip.
+func _all_audio() -> bool:
+	var all_audio := not selected_instances.is_empty()
+	for inst in selected_instances:
+		all_audio = all_audio and inst.clip != null and inst.clip.type == Clip.ClipType.AUDIO
+	return all_audio
+
+
+## Normalize the bound audio instances as one undo step and close the menu.
+func _on_normalize_pressed() -> void:
+	normalize_selected()
+	ContextMenuPopup.close(self)
+
+
+## Set each bound audio instance's gain so its source peak reaches just under 0 dBFS, as one
+## undo step. Instances without peak data or with a silent source keep their gain.
+func normalize_selected() -> void:
+	var cmds: Array[Command] = []
+	for inst in selected_instances:
+		if inst == null or inst.clip == null or inst.clip.type != Clip.ClipType.AUDIO:
+			continue
+		var db := inst.normalize_gain_db()
+		if is_nan(db) or is_equal_approx(db, inst.gain_offset):
+			continue
+		cmds.append(PropertyCommand.new("Normalize Clip", inst, "set_gain_offset", inst.gain_offset, db))
+	HistoryUtil.execute_many("Normalize Clips", cmds)
 
 
 ## Request Cut for the bound instances.

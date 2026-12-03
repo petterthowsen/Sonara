@@ -99,6 +99,7 @@ pub(super) fn render_audio_clips(
                             tempo_map,
                             device_sample_rate,
                             current_tick,
+                            render_acc,
                             frame_bpm,
                             &mut sample_left,
                             &mut sample_right,
@@ -122,6 +123,8 @@ pub(super) fn render_audio_clips(
 /// `sample_left`/`sample_right` and advance the instance's playback position (looping it if enabled).
 ///
 /// An instance outside its playback range at `current_tick` drops its position instead.
+/// `tick_frac` is the playhead's fractional tick, so fades (spec 058) move smoothly within a tick.
+#[allow(clippy::too_many_arguments)]
 fn mix_instance_frame(
     instance: &mut ClipInstance,
     clip: &Clip,
@@ -129,6 +132,7 @@ fn mix_instance_frame(
     tempo_map: &TempoMap,
     device_sample_rate: f32,
     current_tick: Tick,
+    tick_frac: f64,
     frame_bpm: f64,
     sample_left: &mut f32,
     sample_right: &mut f32,
@@ -186,6 +190,13 @@ fn mix_instance_frame(
                 );
             }
         }
+
+        // Instance gain times the fade envelope from the instance edges, at the fractional tick
+        let gain = if instance.has_fades() {
+            instance.gain_linear * instance.fade_gain(current_pos_in_instance as f64 + tick_frac)
+        } else {
+            instance.gain_linear
+        };
 
         // Get mutable reference to playback position
         let Some(playback_pos) = instance.playback_position.as_mut() else {
@@ -264,8 +275,8 @@ fn mix_instance_frame(
                 inst_right = inst_left;
             }
 
-            *sample_left += inst_left * instance.gain_linear;
-            *sample_right += inst_right * instance.gain_linear;
+            *sample_left += inst_left * gain;
+            *sample_right += inst_right * gain;
         }
 
         // Advance playback position for next frame
@@ -558,5 +569,115 @@ mod tests {
         let (la, _) = render_track(&mut a, 960);
         let (lb, _) = render_track(&mut b, 960);
         assert_eq!(la, lb);
+    }
+
+    /// Render `frames` frames of a constant 1.0 mono clip whose instance sits at tick 0 with the
+    /// given length and fades, starting at `start_tick` (120 BPM, 48 kHz: 0.04 ticks per frame).
+    fn clip_fade_render(
+        duration_ticks: Tick,
+        fade_in: Tick,
+        fade_out: Tick,
+        start_tick: Tick,
+        frames: usize,
+    ) -> Vec<f32> {
+        let settings = ProjectSettings::default();
+        let tempo_map = TempoMap::default();
+        let mut clip = Clip::new("c".to_string(), "One".to_string(), ClipType::Audio);
+        clip.audio_samples = vec![1.0; 200_000];
+        clip.audio_channels = 1;
+        clip.audio_sample_rate = 48_000;
+        clip.recorded_bpm = 120.0;
+        clip.content_length_ticks = 8_000;
+        let mut clips = HashMap::new();
+        clips.insert("c".to_string(), clip);
+        let mut instance = ClipInstance::new("i".to_string(), "c".to_string(), 0, duration_ticks);
+        instance.fade_in_ticks = fade_in;
+        instance.fade_out_ticks = fade_out;
+        let mut track = Track::new(2, 2);
+        track.clip_instances.push(instance);
+        let mut tracks = HashMap::new();
+        tracks.insert(2, track);
+        let mut channels = HashMap::new();
+        channels.insert(2, Channel::new(2, "Audio".to_string(), frames, 48_000.0));
+        let rate = 120.0 / 60.0 * settings.ppq as f64 / 48_000.0;
+        let tick_rates = vec![rate; frames];
+        render_audio_clips(
+            &mut tracks,
+            &clips,
+            &mut channels,
+            &settings,
+            &tempo_map,
+            48_000.0,
+            &tick_rates,
+            BufferSpan {
+                start_tick,
+                start_acc: 0.0,
+                frames,
+                loop_region: None,
+                sample_rate: 48_000.0,
+            },
+        );
+        channels[&2].buffer_left.clone()
+    }
+
+    #[test]
+    fn clip_fade_in_rises_from_silence() {
+        // 100 ms fade-in = 192 ticks = 4800 frames
+        let out = clip_fade_render(1_920, 192, 0, 0, 6_000);
+        assert!(out[0] < 1e-3, "first frame {}", out[0]);
+        for i in 1..4_800 {
+            assert!(out[i] >= out[i - 1], "not rising at {i}");
+        }
+        for (i, v) in out.iter().enumerate().skip(4_800) {
+            assert!((v - 1.0).abs() < 1e-4, "frame {i}: {v}");
+        }
+    }
+
+    #[test]
+    fn clip_fade_out_falls_to_silence() {
+        // A 100 ms instance that is all fade-out
+        let out = clip_fade_render(192, 0, 192, 0, 4_800);
+        assert!(out[0] > 0.999, "first frame {}", out[0]);
+        for i in 1..4_800 {
+            assert!(out[i] <= out[i - 1], "not falling at {i}");
+        }
+        assert!(out[4_799] < 1e-3, "last frame {}", out[4_799]);
+    }
+
+    #[test]
+    fn clip_fade_short_fade_has_no_stepping() {
+        // ~5 ms fade (10 ticks = 250 frames): one tick is 25 frames, so only the fractional
+        // tick keeps neighbouring frames close
+        let out = clip_fade_render(1_920, 10, 0, 0, 400);
+        let max_step = out
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_step < 0.01, "max step {max_step}");
+    }
+
+    #[test]
+    fn clip_fade_starting_mid_fade_starts_at_its_gain() {
+        let out = clip_fade_render(1_920, 192, 0, 96, 64);
+        assert!(
+            (out[0] - std::f32::consts::FRAC_1_SQRT_2).abs() < 5e-3,
+            "first frame {}",
+            out[0]
+        );
+    }
+
+    #[test]
+    fn clip_fade_overlap_meets_in_the_middle() {
+        // 1 s instance (1920 ticks) with 0.8 s fades on both ends
+        let out = clip_fade_render(1_920, 1_536, 1_536, 0, 48_000);
+        assert!(out[0] < 1e-3, "first frame {}", out[0]);
+        assert!(out[47_999] < 1e-3, "last frame {}", out[47_999]);
+        let (peak_idx, peak) = out
+            .iter()
+            .copied()
+            .enumerate()
+            .fold((0, 0.0f32), |a, (i, v)| if v > a.1 { (i, v) } else { a });
+        assert!((peak - 1.0).abs() < 1e-3, "peak {peak}");
+        assert!((peak_idx as i64 - 24_000).abs() < 50, "peak at {peak_idx}");
     }
 }

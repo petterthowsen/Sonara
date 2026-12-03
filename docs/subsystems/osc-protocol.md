@@ -211,6 +211,7 @@ Device IDs: `-3` none, `-2` all devices, `-1` virtual keyboard, `0+` physical.
 | `/track/{id}/instance/{id}/set_position` | `i:start_tick, i:duration, i:clip_offset` | Update instance position and content offset (ticks) |
 | `/track/{id}/instance/{id}/set_transpose` | `i:semitones` | Set instance transpose (-12 to +12) |
 | `/track/{id}/instance/{id}/set_gain` | `f:db` | Set instance gain offset in dB |
+| `/track/{id}/instance/{id}/set_fades` | `i:fade_in_ticks, i:fade_out_ticks` | Audio clips (spec 058): fade lengths in ticks from the instance's start and end edges; negatives clamp to 0. The render applies a quarter-sine gain (`sin` in, `cos` out) at the fractional playhead tick; fades that together exceed the instance shrink in proportion. Playback and export alike |
 | `/track/{id}/instance/{id}/set_mute` | `i:0_or_1` | Set instance mute state |
 | `/track/{id}/instance/{id}/set_loop` | `i:enabled, i:start_tick, i:length` | Configure instance looping. `start_tick` and `length` are clip content ticks (the same space as `clip_offset`), so the instance repeats that region of the content until its duration ends |
 | `/track/{id}/instance/{id}/set_reverse` | `i:0_or_1` | Audio clips: read the source samples backwards (mirrored around the clip's centre). Loop wrapping and tempo stretch still advance forward in content time |

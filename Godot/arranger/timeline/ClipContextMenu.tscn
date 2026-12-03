@@ -18,6 +18,7 @@
 [ext_resource type="Texture2D" uid="uid://dta8x61oh6lge" path="res://assets/icons/unlink.svg" id="icon_makeunique"]
 [ext_resource type="Texture2D" uid="uid://450on84vw3q3" path="res://assets/icons/unlink-2.svg" id="icon_makeuniquepertrack"]
 [ext_resource type="Texture2D" uid="uid://cwlv0e8j2i413" path="res://assets/icons/volume-x.svg" id="icon_mutetoggle"]
+[ext_resource type="Texture2D" uid="uid://ddyiilul4naja" path="res://assets/icons/audio-waveform.svg" id="icon_normalize"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_mute"]
 bg_color = Color(0.8, 0.41333333, 0, 1)
@@ -103,6 +104,16 @@ theme_override_styles/separator = SubResource("StyleBoxLine_aoahj")
 layout_mode = 2
 tooltip_text = "Play the audio backwards"
 text = "Reverse"
+
+[node name="Normalize" type="Button" parent="VBoxContainer" unique_id=1520394417]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+tooltip_text = "Set the clip gain so the loudest sample of its source file reaches 0 dBFS"
+focus_mode = 0
+text = "Normalize"
+icon = ExtResource("icon_normalize")
+expand_icon = true
 
 [node name="CutCopy" type="HBoxContainer" parent="VBoxContainer" unique_id=2088129798]
 layout_mode = 2

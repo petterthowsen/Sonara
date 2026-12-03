@@ -669,6 +669,10 @@ func _sync_clip_instance_to_engine(instance: ClipInstance) -> void:
 	if instance.reverse_enabled:
 		AudioEngineOSC.send("/track/%d/instance/%s/set_reverse" % [id, instance.id], [1])
 
+	if instance.fade_in_ticks > 0 or instance.fade_out_ticks > 0:
+		AudioEngineOSC.send("/track/%d/instance/%s/set_fades" % [id, instance.id],
+				[instance.fade_in_ticks, instance.fade_out_ticks])
+
 
 func _clear_clip_instance_from_engine(instance: ClipInstance) -> void:
 	"""Remove clip instance from the engine."""

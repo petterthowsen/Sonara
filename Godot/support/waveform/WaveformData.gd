@@ -33,6 +33,9 @@ var level_blocks: PackedInt64Array = PackedInt64Array()
 ## One texture per channel.
 var plane_a: Array[Texture2D] = []
 var plane_b: Array[Texture2D] = []
+## Largest absolute sample of the whole file over all channels (from the top level of plane A),
+## or -1.0 before the file is loaded.
+var peak: float = -1.0
 var error: String = ""
 
 var _ready := false
@@ -82,6 +85,7 @@ func _apply(parsed: Dictionary) -> void:
 	error = str(parsed.get("error", ""))
 	if not error.is_empty():
 		logger.warn("Failed to load peak file %s: %s" % [path, error])
+		peak = -1.0
 		_ready = false
 		loaded.emit(false)
 		return
@@ -94,6 +98,7 @@ func _apply(parsed: Dictionary) -> void:
 	total_rows = parsed.total_rows
 	level_rows = parsed.level_rows
 	level_blocks = parsed.level_blocks
+	peak = parsed.get("peak", -1.0)
 	plane_a.clear()
 	plane_b.clear()
 	for img: Image in parsed.images_a:
@@ -149,13 +154,23 @@ static func parse_bytes(bytes: PackedByteArray) -> Dictionary:
 		return {"error": "truncated planes"}
 	var images_a: Array[Image] = []
 	var images_b: Array[Image] = []
+	# Peak: the top level's blocks hold the min of mins and max of maxes of the whole file
+	var top := num_levels - 1
+	var top_row: int = level_rows[top]
+	var top_blocks: int = level_blocks[top]
+	var peak := 0.0
 	for ch in channels:
 		var a_start := table_end + (ch * 2) * plane_bytes
+		for b in top_blocks:
+			@warning_ignore("integer_division")
+			var texel := a_start + ((top_row + b / width) * width + b % width) * TEXEL_BYTES
+			peak = maxf(peak, maxf(absf(bytes.decode_half(texel)), absf(bytes.decode_half(texel + 2))))
 		var b_start := a_start + plane_bytes
 		images_a.append(Image.create_from_data(width, rows_total, false, Image.FORMAT_RGBAH,
 				bytes.slice(a_start, a_start + plane_bytes)))
 		images_b.append(Image.create_from_data(width, rows_total, false, Image.FORMAT_RGBAH,
 				bytes.slice(b_start, b_start + plane_bytes)))
+	out.peak = peak
 	out.total_rows = rows_total
 	out.level_rows = level_rows
 	out.level_blocks = level_blocks

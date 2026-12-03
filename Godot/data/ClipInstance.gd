@@ -15,6 +15,7 @@ signal loop_changed(enabled: bool)
 signal reverse_changed(enabled: bool)
 signal muted_changed(muted: bool)
 signal gain_changed(gain_db: float)
+signal fades_changed(fade_in_ticks: int, fade_out_ticks: int)
 signal instance_modified()  # Any change to instance properties
 signal clip_changed(new_clip: Clip)  # Source clip retargeted (Make Unique)
 
@@ -57,7 +58,7 @@ var gain_offset: float = 0.0  # dB adjustment for this instance
 var muted: bool = false  # Mute this instance
 var color_override: Color = Color.TRANSPARENT  # If not transparent, overrides clip color
 
-# Processing
+# Audio only: fade lengths in ticks, measured from the instance edges (spec 058).
 var fade_in_ticks: int = 0
 var fade_out_ticks: int = 0
 
@@ -193,6 +194,48 @@ func set_gain_offset(db: float) -> void:
 		AudioEngineOSC.send("/track/%d/instance/%s/set_gain" % [track.id, id], [engine_gain_db()])
 	gain_changed.emit(gain_offset)
 	instance_modified.emit()
+
+
+## Set both fade lengths in ticks (audio clips) and sync them to the engine. Each is clamped to
+## [0, duration_ticks] and their sum to duration_ticks (the fade-out gives way); a caller editing
+## one fade clamps it against the other first, so the edited fade wins.
+func set_fades(fade_in: int, fade_out: int) -> void:
+	fade_in = clampi(fade_in, 0, duration_ticks)
+	fade_out = clampi(fade_out, 0, duration_ticks - fade_in)
+	if fade_in == fade_in_ticks and fade_out == fade_out_ticks:
+		return
+	fade_in_ticks = fade_in
+	fade_out_ticks = fade_out
+	if track and track.is_engine_connected():
+		AudioEngineOSC.send("/track/%d/instance/%s/set_fades" % [track.id, id],
+				[fade_in_ticks, fade_out_ticks])
+	fades_changed.emit(fade_in_ticks, fade_out_ticks)
+	instance_modified.emit()
+
+
+## Fade lengths as [fade_in_ticks, fade_out_ticks], for undo commands.
+func get_fades() -> Array:
+	return [fade_in_ticks, fade_out_ticks]
+
+
+## Gain in dB that brings the loudest sample of the whole source file to just under 0 dBFS
+## (0.01 dB margin for the half-float peak data), clamped to the gain range. NAN when the
+## source peak is unknown (no audio source or peak data yet) or the source is silent.
+func normalize_gain_db() -> float:
+	var peak := source_peak()
+	if peak <= 0.0:
+		return NAN
+	return clampf(-linear_to_db(peak) - 0.01, GAIN_MIN_DB, GAIN_MAX_DB)
+
+
+## Largest absolute sample of the source file from its peak data, or -1.0 when unknown.
+func source_peak() -> float:
+	if clip == null or clip.type != Clip.ClipType.AUDIO:
+		return -1.0
+	var source = clip.audio_source
+	if source == null or source.data == null:
+		return -1.0
+	return source.data.peak
 
 
 ## The gain to send to the engine: the floor of the range means silence.
