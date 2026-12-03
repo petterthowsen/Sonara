@@ -116,7 +116,8 @@ pub struct OscServer {
 }
 
 impl OscServer {
-    /// Create a new OSC server listening on the specified port
+    /// Create a new OSC server listening on `port`; it replies to `port + 1` (where Godot
+    /// listens). Port 0 binds any free port and replies to the default 7001.
     pub fn new(port: u16, audio_file_service: Arc<Mutex<AudioFileService>>) -> Result<Self> {
         let addr = format!("127.0.0.1:{}", port);
         let socket =
@@ -129,7 +130,7 @@ impl OscServer {
         Ok(Self {
             socket,
             client_addr: None,
-            client_port: 7001, // Godot listens on 7001
+            client_port: if port == 0 { 7001 } else { port + 1 },
             audio_file_service,
             pending_clip_loads: Arc::new(Mutex::new(HashMap::new())),
             pending_device_loads: Arc::new(Mutex::new(HashMap::new())),

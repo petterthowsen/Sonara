@@ -10,6 +10,10 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 - The Browser's Samples and SFZ tabs now show each folder you added in Settings as a top-level folder (hover it for the full path), so it's clear where files come from. Two folders with the same name are numbered ("Drums", "Drums 2").
 
+### Added
+
+- The engine and UI can use another port pair when something else holds 7000: run the UI with `SONARA_ENGINE_PORT=7100` (it uses 7100/7101 and starts the engine with `--port 7100`), or start the engine by hand with `engine --port 7100`.
+
 ## [0.3.0-beta.1] - 2026-10-28
 
 ### Added

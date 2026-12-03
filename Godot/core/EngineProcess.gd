@@ -7,7 +7,10 @@ extends Node
 ## Fired after ensure_running() decided what to do. `launched` is true when a new engine started.
 signal engine_ready(launched: bool)
 
-const ENGINE_PORT := 7000
+## Default engine OSC port; the engine replies to the next port up. SONARA_ENGINE_PORT
+## overrides it, for when another app holds 7000.
+const DEFAULT_ENGINE_PORT := 7000
+const PORT_ENV := "SONARA_ENGINE_PORT"
 const ENGINE_ADDRESS := "127.0.0.1"
 ## How long stop() waits for the engine's graceful exit before killing it.
 const STOP_TIMEOUT_MSEC := 3000
@@ -46,12 +49,34 @@ func engine_binary_path() -> String:
 	return candidate if FileAccess.file_exists(candidate) else ""
 
 
+## The port the engine listens on: SONARA_ENGINE_PORT when it holds a valid port (1–65534, so
+## the reply port fits), otherwise 7000. The UI listens on this port + 1.
+static func engine_port() -> int:
+	var raw := OS.get_environment(PORT_ENV)
+	if raw.is_empty():
+		return DEFAULT_ENGINE_PORT
+	var port := parse_port(raw)
+	if port == 0:
+		push_warning("%s=%s is not a usable port; using %d" % [PORT_ENV, raw, DEFAULT_ENGINE_PORT])
+		return DEFAULT_ENGINE_PORT
+	return port
+
+
+## `text` as an engine port (1–65534), or 0 when it isn't one.
+static func parse_port(text: String) -> int:
+	var t := text.strip_edges()
+	if not t.is_valid_int():
+		return 0
+	var port := t.to_int()
+	return port if port >= 1 and port <= 65534 else 0
+
+
 ## True when nothing owns the engine port, i.e. no engine is running. Binding is instant, which
 ## is why this beats waiting for a heartbeat. The engine's Rust socket sets no SO_REUSEADDR, so a
 ## running engine makes the bind fail (checked in T-001).
 static func is_engine_port_free() -> bool:
 	var probe := PacketPeerUDP.new()
-	var err := probe.bind(ENGINE_PORT, ENGINE_ADDRESS)
+	var err := probe.bind(engine_port(), ENGINE_ADDRESS)
 	probe.close()
 	return err == OK
 
@@ -70,7 +95,7 @@ func ensure_running() -> bool:
 		return true
 	_pid = 0
 	if not is_engine_port_free():
-		logger.info("An engine already answers on port %d; attaching to it" % ENGINE_PORT)
+		logger.info("An engine already answers on port %d; attaching to it" % engine_port())
 		engine_ready.emit(false)
 		return true
 	var binary := engine_binary_path()
@@ -83,6 +108,7 @@ func ensure_running() -> bool:
 	var args := PackedStringArray([
 		"--log-dir", AppPaths.engine_log_dir(),
 		"--parent-pid", str(OS.get_process_id()),
+		"--port", str(engine_port()),
 	])
 	var new_pid := OS.create_process(binary, args)
 	if new_pid <= 0:
@@ -136,7 +162,7 @@ func _finish_stop(pid_to_stop: int) -> void:
 ## Sent through a socket of our own so it works while AudioEngineOSC is being torn down.
 func _request_quit() -> void:
 	var peer := PacketPeerUDP.new()
-	peer.set_dest_address(ENGINE_ADDRESS, ENGINE_PORT)
+	peer.set_dest_address(ENGINE_ADDRESS, engine_port())
 	peer.put_packet(osc_message("/engine/quit"))
 	peer.close()
 

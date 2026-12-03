@@ -43,3 +43,9 @@ func run_tests() -> void:
 	_assert(quit.slice(0, 12).get_string_from_ascii() == "/engine/quit", "address first")
 	_assert(quit.slice(16, 18) == PackedByteArray([0x2c, 0]), "then the empty type tag")
 	_assert(quit.size() == 20, "address padded to 16 bytes plus 4 for the type tag")
+
+	var ep: Node = root.get_node("EngineProcess")
+	_assert(ep.parse_port("7100") == 7100 and ep.parse_port(" 7100 ") == 7100, "SONARA_ENGINE_PORT parses a port")
+	_assert(ep.parse_port("0") == 0 and ep.parse_port("65535") == 0 and ep.parse_port("abc") == 0,
+		"a port without room for the reply port, or no number, is refused")
+	_assert(ep.engine_port() == 7000 or OS.get_environment("SONARA_ENGINE_PORT") != "", "the default port is 7000")

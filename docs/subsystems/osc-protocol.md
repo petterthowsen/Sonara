@@ -5,6 +5,7 @@ Communication between Godot (UI) and Rust (Audio Engine) over UDP on localhost.
 **Ports:**
 - Godot sends to: `127.0.0.1:7000` (Rust listens)
 - Rust sends to: `127.0.0.1:7001` (Godot listens)
+- Other ports: start the engine with `--port N` (it then replies to `N + 1`), or set `SONARA_ENGINE_PORT=N` for the UI, which uses N / N+1 and passes `--port N` to an engine it starts. Useful when another app holds 7000.
 
 Parameter values cross as normalized 0.0–1.0 floats. The source of truth is `Engine/src/osc/routes/` for messages from Godot (one file per
 address area, argument parsing in `osc/parse.rs`) and `Engine/src/osc/encode.rs` for messages to

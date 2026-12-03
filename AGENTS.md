@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Sonara is a Linux-first DAW: a Rust real-time audio engine (`Engine/`) plus a Godot 4.7 UI (`Godot/`). They talk over OSC via UDP on localhost. Godot sends to port 7000 and the engine sends back to port 7001. CLAP and VST3 plugins run out-of-process in a separate `plugin_host` binary.
+Sonara is a Linux-first DAW: a Rust real-time audio engine (`Engine/`) plus a Godot 4.7 UI (`Godot/`). They talk over OSC via UDP on localhost. Godot sends to port 7000 and the engine sends back to port 7001 (`engine --port N` / `SONARA_ENGINE_PORT=N` move both to N and N+1). CLAP and VST3 plugins run out-of-process in a separate `plugin_host` binary.
 
 Conventions: Middle C = C3 = MIDI note 60. Sequencing uses 960 PPQ.
 

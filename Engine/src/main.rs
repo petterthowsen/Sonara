@@ -137,9 +137,10 @@ fn main() -> Result<()> {
     let audio_file_service = Arc::new(Mutex::new(AudioFileService::new(4, device_sample_rate)?));
     info!("AudioFileService initialized with 4 workers at {device_sample_rate} Hz");
 
-    let osc_server = OscServer::new(7000, audio_file_service)?;
-    info!("OSC server ready on port 7000 (receives from Godot)");
-    info!("OSC client sends to port 7001 (Godot listens)");
+    let port = args.port.unwrap_or(cli::DEFAULT_OSC_PORT);
+    let osc_server = OscServer::new(port, audio_file_service)?;
+    info!("OSC server ready on port {port} (receives from Godot)");
+    info!("OSC client sends to port {} (Godot listens)", port + 1);
     info!("DAW Audio Engine is running. Press Ctrl+C to exit.");
 
     // Blocks until the server stops.

@@ -23,8 +23,6 @@ signal device_data_received(osc_path: String, data_type: String, blob: PackedByt
 # CONSTANTS
 # ============================================================================
 
-const ENGINE_SEND_PORT = 7000  # Rust listens here
-const ENGINE_RECEIVE_PORT = 7001  # Godot listens here
 const HEARTBEAT_TIMEOUT_SEC = 3.0  # Disconnect if no heartbeat for 3 seconds
 const STALL_THRESHOLD_MSEC = 500  # A frame gap this long means the main thread was blocked
 
@@ -77,12 +75,14 @@ func _ready() -> void:
 	# Create OSC client (sends to Rust)
 	osc_client = OSCClient.new()
 	osc_client.ip_address = "127.0.0.1"
-	osc_client.port = ENGINE_SEND_PORT
+	var send_port := EngineProcess.engine_port()  # Rust listens here
+	var receive_port := send_port + 1  # Godot listens here
+	osc_client.port = send_port
 	add_child(osc_client)
 
 	# Create OSC server (receives from Rust)
 	osc_server = OSCServer.new()
-	osc_server.port = ENGINE_RECEIVE_PORT
+	osc_server.port = receive_port
 	osc_server.message_received.connect(_on_osc_message_received)
 	add_child(osc_server)
 
@@ -93,7 +93,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 
 	_is_ready = true
-	logger.info("Ready - listening on port %d, sending to port %d" % [ENGINE_RECEIVE_PORT, ENGINE_SEND_PORT])
+	logger.info("Ready - listening on port %d, sending to port %d" % [receive_port, send_port])
 	_flush_pending_sends()
 
 

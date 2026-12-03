@@ -9,7 +9,7 @@ cargo build --bins || exit 1
 
 echo ""
 echo "🚀 Starting Sonara Audio Engine (Debug)..."
-echo "   (Listening on OSC port 7000, sending to port 7001)"
+echo "   (Listening on OSC port 7000, sending to port 7001; pass --port N for N and N+1)"
 echo ""
 
 # Logs land in ~/.local/state/sonara/logs/engine/ (override with --log-dir <path>)
