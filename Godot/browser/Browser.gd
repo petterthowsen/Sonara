@@ -388,7 +388,8 @@ func _model_node(model: Dictionary, key: String, label: String, parent: String) 
 ## Fold `assets` into `model` by directory. Keys are the absolute folder paths
 ## (prefixed with `prefix` so Audio and MIDI sections can't collide); a non-empty
 ## `section_label` puts the folders under a section row, like the tree view's
-## "Audio Files" / "MIDI Files".
+## "Audio Files" / "MIDI Files". Samples and SFZ keep the scan folder from the
+## settings as their top folder, so it's clear where the files come from.
 func _add_assets_to_folder_model(model: Dictionary, assets: Array[Asset], prefix: String, section_label: String) -> void:
 	if assets.is_empty():
 		return
@@ -396,20 +397,24 @@ func _add_assets_to_folder_model(model: Dictionary, assets: Array[Asset], prefix
 	if not section_label.is_empty():
 		base_key = prefix
 		_model_node(model, base_key, section_label, FOLDER_ALL)
-	var search_paths := _get_search_paths_for_assets(assets)
+	var roots := AssetPaths.build_roots(_get_search_paths_for_assets(assets))
+	var show_root := _shows_scan_root(assets)
 	for asset in assets:
-		var relative := _strip_search_path_prefix(asset.path, search_paths)
-		var parts: Array[String] = []
-		for part in relative.split("/"):
-			if not part.is_empty():
-				parts.append(part)
-		parts.resize(maxi(parts.size() - 1, 0))  # drop the filename
-		var folder_abs := asset.path.get_base_dir()
-		for _i in parts.size():
-			folder_abs = folder_abs.get_base_dir()
 		var parent := base_key
+		var folder_abs := ""
+		var rest := asset.path
+		var root := _scan_root_for(asset.path, roots)
+		if not root.is_empty():
+			folder_abs = root.abs
+			rest = asset.path.substr(folder_abs.length() + 1)
+			if show_root:
+				var root_key: String = prefix + folder_abs
+				_model_node(model, root_key, root.label, parent)
+				parent = root_key
+		var parts := rest.split("/", false)
+		parts.resize(maxi(parts.size() - 1, 0))  # drop the filename
 		for part in parts:
-			folder_abs = folder_abs.path_join(part)
+			folder_abs += "/" + part
 			var key := prefix + folder_abs
 			_model_node(model, key, part, parent)
 			parent = key
@@ -888,8 +893,8 @@ func _expand_all_tree_items(item: TreeItem) -> void:
 
 func _build_asset_tree(parent: TreeItem, assets: Array[Asset], tree: Tree) -> void:
 	"""Build a hierarchical tree structure from asset paths."""
-	# Get search paths to strip from tree view
-	var search_paths = _get_search_paths_for_assets(assets)
+	var roots := AssetPaths.build_roots(_get_search_paths_for_assets(assets))
+	var show_root := _shows_scan_root(assets)
 	
 	# Sort assets by path for consistent tree ordering
 	var sorted_assets = assets.duplicate()
@@ -898,8 +903,7 @@ func _build_asset_tree(parent: TreeItem, assets: Array[Asset], tree: Tree) -> vo
 	)
 	
 	for asset in sorted_assets:
-		# Strip search directory prefix from path
-		var relative_path = _strip_search_path_prefix(asset.path, search_paths)
+		var relative_path := _browser_relative_path(asset.path, roots, show_root)
 		var path_parts = relative_path.split("/")
 		
 		# If path has only filename (no directories), add directly to parent
@@ -973,24 +977,33 @@ func _get_search_paths_for_assets(assets: Array[Asset]) -> Array[String]:
 	return search_paths
 
 
-func _strip_search_path_prefix(asset_path: String, search_paths: Array[String]) -> String:
-	"""Strip the longest matching search path prefix from the asset path."""
-	var longest_match = ""
-	
-	for search_path in search_paths:
-		# Normalize paths for comparison
-		var normalized_search = search_path.rstrip("/")
-		var normalized_asset = asset_path
-		
-		if normalized_asset.begins_with(normalized_search + "/"):
-			if normalized_search.length() > longest_match.length():
-				longest_match = normalized_search
-	
-	if longest_match.is_empty():
+## True when `assets` come from user-added scan folders (Samples, SFZ), whose
+## folder name the Browser shows as the top folder. Presets have one fixed root.
+func _shows_scan_root(assets: Array[Asset]) -> bool:
+	if assets.is_empty():
+		return false
+	return assets[0].type in [Asset.TYPE.Audio, Asset.TYPE.Midi, Asset.TYPE.SFZ]
+
+
+## Scan root (`{abs, label}` from `AssetPaths.build_roots`) holding `asset_path`;
+## the longest match wins. Empty when no root matches.
+func _scan_root_for(asset_path: String, roots: Array[Dictionary]) -> Dictionary:
+	var best: Dictionary = {}
+	for root in roots:
+		var root_abs: String = root.abs
+		if asset_path.begins_with(root_abs + "/") and root_abs.length() > str(best.get("abs", "")).length():
+			best = root
+	return best
+
+
+## Path shown in the tree view: relative to its scan root, prefixed with the
+## root's label for Samples and SFZ. The absolute path when no root matches.
+func _browser_relative_path(asset_path: String, roots: Array[Dictionary], show_root: bool) -> String:
+	var root := _scan_root_for(asset_path, roots)
+	if root.is_empty():
 		return asset_path
-	
-	# Strip the prefix and leading slash
-	return asset_path.substr(longest_match.length() + 1)
+	var rest := asset_path.substr(str(root.abs).length() + 1)
+	return str(root.label) + "/" + rest if show_root else rest
 
 
 func _prune_empty_directories(parent: TreeItem) -> bool:

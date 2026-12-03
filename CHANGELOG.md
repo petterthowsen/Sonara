@@ -6,6 +6,10 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Browser's Samples and SFZ tabs now show each folder you added in Settings as a top-level folder (hover it for the full path), so it's clear where files come from. Two folders with the same name are numbered ("Drums", "Drums 2").
+
 ## [0.3.0-beta.1] - 2026-10-28
 
 ### Added

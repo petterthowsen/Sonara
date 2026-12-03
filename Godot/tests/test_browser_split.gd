@@ -27,6 +27,7 @@ func run_tests() -> void:
 	_test_folder_survives_rebuild()
 	_test_drag_matches_tree_view()
 	_test_presets_keep_unavailable_grey()
+	_test_scan_folder_is_top_folder()
 	_browser.queue_free()
 	await process_frame
 
@@ -173,3 +174,30 @@ func _test_presets_keep_unavailable_grey() -> void:
 	_assert(row != null and row.get_text(0) == "Warm — Missing", "preset rows show the preset and its device")
 	_assert(row.get_custom_color(0) == _browser.UNAVAILABLE_COLOR, "an unavailable preset is greyed out")
 	_assert(row.get_tooltip_text(0).contains("not installed"), "an unavailable preset names the missing device in its tooltip")
+
+
+## The scan folders from the settings are the top folders, so it's clear where files come
+## from; two scan folders with the same name are numbered.
+func _test_scan_folder_is_top_folder() -> void:
+	var sonara: Node = root.get_node("Sonara")
+	var key := "assets/samples/paths"
+	var saved = sonara.get_config(key, [])
+	sonara.set_config(key, ["/lib/Drums", "/other/Drums/"])
+	_browser._audio_assets.assign([
+		_asset(TYPE_AUDIO, "/lib/Drums/acoustic/kick.wav"),
+		_asset(TYPE_AUDIO, "/other/Drums/snare.wav"),
+	])
+	_browser._populate_tab_for(TYPE_AUDIO)
+	var model: Dictionary = _browser._folder_models[TYPE_AUDIO]
+	var top: Array = model["audio:"].children
+	top.sort()
+	_assert(top == ["audio:/lib/Drums", "audio:/other/Drums"], "scan folders sit under the section: %s" % [top])
+	_assert(model["audio:/lib/Drums"].label == "Drums", "a scan folder is labelled with its name")
+	_assert(model["audio:/other/Drums"].label == "Drums 2", "a duplicate scan folder name is numbered")
+	_assert(model["audio:/lib/Drums/acoustic"].parent == "audio:/lib/Drums", "subfolders hang under their scan folder")
+	_assert(model["audio:/other/Drums"].assets.size() == 1, "files at the scan root belong to the scan folder")
+	var roots := AssetPaths.build_roots(["/lib/Drums"])
+	_assert(_browser._browser_relative_path("/lib/Drums/acoustic/kick.wav", roots, true) == "Drums/acoustic/kick.wav",
+		"the tree view path starts with the scan folder")
+	sonara.set_config(key, saved)
+	_load_samples()
