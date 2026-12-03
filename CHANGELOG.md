@@ -16,6 +16,10 @@ All notable user-visible changes to Sonara are listed here. The format follows
 - Normalize in the clip context menu (audio clips): sets each selected clip's gain so the loudest sample of its source file reaches 0 dBFS, as one undo step.
 - The engine and UI can use another port pair when something else holds 7000: run the UI with `SONARA_ENGINE_PORT=7100` (it uses 7100/7101 and starts the engine with `--port 7100`), or start the engine by hand with `engine --port 7100`.
 
+### Fixed
+
+- Exporting no longer fails with "the playhead didn't reach the end of the range" when loop playback is enabled and the loop ends before the export range does.
+
 ## [0.3.0-beta.1] - 2026-10-28
 
 ### Added

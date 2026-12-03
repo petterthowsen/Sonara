@@ -633,8 +633,13 @@ impl<'a> Render<'a> {
             run.first_tick.get_or_insert(run.block_start_tick);
         }
 
+        // A render plays its range straight through: the live loop region would wrap the
+        // playhead back before the end tick. Suspended per block, so a loop change sent during
+        // the render still lands in the live state.
+        let live_loop = state.loop_region.take();
         self.block_clock.publish_offline_block();
         process_audio(state, frames, self.sample_rate, Instant::now());
+        state.loop_region = live_loop;
         mix_and_output(
             state,
             &mut self.hardware_scratch[..frames * 2],
@@ -969,6 +974,20 @@ mod tests {
         let b = read_wav(&render(&state, &second).unwrap()[0]);
         assert_eq!(a.len(), b.len());
         assert!(a == b, "renders differ");
+    }
+
+    #[test]
+    fn render_ignores_the_loop_region() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = project(&[(0, 960, 60), (BAR + 960, 960, 64)], 2 * BAR);
+        // Looping the first bar while exporting two used to wrap the playhead forever.
+        state.lock().unwrap().loop_region = Some((0, BAR));
+        let job = master_job(dir.path(), "mix", 0, 2 * BAR, RenderTail::Seconds(0.5));
+
+        let samples = read_wav(&render(&state, &job).unwrap()[0]);
+        let frames = samples.len() as i64 / 2;
+        assert!((frames - 216_000).abs() <= 1, "{frames} frames");
+        assert_eq!(state.lock().unwrap().loop_region, Some((0, BAR)));
     }
 
     #[test]
