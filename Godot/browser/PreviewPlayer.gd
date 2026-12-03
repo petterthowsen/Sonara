@@ -35,6 +35,9 @@ var _info_requests: Dictionary = {}
 ## path -> {peak_path, duration_s}
 var _info_cache: Dictionary = {}
 var _listening := false
+## path -> duration_s of every file whose info the engine decoded, shared by all players, so a
+## timeline drop can lay clips out at their lengths (`known_duration_s`, AssetClipDrop).
+static var _known_durations: Dictionary = {}
 
 
 func _ready() -> void:
@@ -181,6 +184,22 @@ func request_info(file_path: String) -> String:
 	return req_id
 
 
+## Ask for the info of `file_path` unless it is known or already asked for. The Browser calls this
+## when a drag starts, so the drop target knows the files' lengths by the time they land.
+func prefetch_info(file_path: String) -> void:
+	if file_path.is_empty() or _info_cache.has(file_path) or known_duration_s(file_path) > 0.0:
+		return
+	for request: Dictionary in _info_requests.values():
+		if request.path == file_path:
+			return
+	request_info(file_path)
+
+
+## Duration in seconds of `file_path` if a player already decoded its info, else 0.
+static func known_duration_s(file_path: String) -> float:
+	return float(_known_durations.get(file_path, 0.0))
+
+
 func cached_info(file_path: String) -> Dictionary:
 	return _info_cache.get(file_path, {})
 
@@ -196,6 +215,8 @@ func _on_decode_ready(args: Array) -> void:
 	var req_id := str(args[0])
 	if _info_requests.has(req_id):
 		_info_requests[req_id].duration_s = float(args[5])
+		if float(args[5]) > 0.0:
+			_known_durations[_info_requests[req_id].path] = float(args[5])
 
 
 ## `/audiofile/waveform/ready`: [req_id, peak_file_path].

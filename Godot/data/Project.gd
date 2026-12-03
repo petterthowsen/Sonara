@@ -150,7 +150,17 @@ var next_marker_id: int = 1
 var _clip_request_lookup: Dictionary = {}  # clip_id -> req_id
 var _request_clip_lookup: Dictionary = {}  # req_id -> clip_id
 var _placeholder_commands: Dictionary = {}  # clip_id -> Array[ClipInstanceCreateCommand] awaiting the decoded length
+## Groups of clips dropped together (AssetClipDrop), re-packed back to back as their lengths arrive:
+## Array of {start: int, members: Array of {cmd: ClipInstanceCreateCommand, start: int, length: int}}.
+## `start`/`length` of a member are where the drop (or the last re-pack) put its instance.
+var _drop_sequences: Array = []
 var _request_device_lookup: Dictionary = {}  # req_id -> DeviceInstance
+## AudioFileService results for clip requests whose req_id is not known yet: req_id -> Array of
+## [address, args]. The engine sends /audiofile/decode/ready and /audiofile/waveform/ready from
+## its OSC thread, but the /clip/{id}/load_state "loading" status that tells us the req_id goes
+## through the command and status threads, so a short file can be decoded and reported first.
+## They are replayed once the load_state names the request (see `_replay_early_clip_events`).
+var _early_clip_events: Dictionary = {}
 var _instance_counts: Dictionary = {}  # clip_id -> number of instances across all tracks
 var _instance_counts_dirty: bool = true
 var _instance_counts_emit_queued: bool = false
@@ -426,6 +436,10 @@ func _sync_key_change_map_to_engine() -> void:
 
 ## Seconds after connecting before every device re-requests its state.
 const DEVICE_RESYNC_DELAY_SEC := 1.0
+## Prefix of the engine's clip load request ids (`generate_clip_request_id`: clip:{clip_id}:{ns}).
+const CLIP_REQ_PREFIX := "clip:"
+## Early clip results kept at most; older ones belong to loads that will never be claimed.
+const MAX_EARLY_CLIP_REQUESTS := 32
 
 
 func _schedule_device_state_resync() -> void:
@@ -594,6 +608,7 @@ func _on_clip_load_state_received(args: Array, address: String) -> void:
 			clip.apply_load_state(Clip.LoadState.UNLOADED, req_id, "")
 			clip.update_load_progress(0.0)
 			_clear_clip_request_by_req(req_id)
+	_replay_early_clip_events(req_id)
 
 
 func _on_audiofile_decode_ready(args: Array) -> void:
@@ -609,6 +624,8 @@ func _on_audiofile_decode_ready(args: Array) -> void:
 		return
 	var source := _waveform_for_req(req_id)
 	if source == null:
+		if _hold_early_clip_event(req_id, "/audiofile/decode/ready", args):
+			return
 		logger.warn("[Project] decode/ready for untracked req %s dropped" % req_id)
 		return
 	logger.info("[Project] decode/ready req=%s" % req_id)
@@ -618,6 +635,38 @@ func _on_audiofile_decode_ready(args: Array) -> void:
 	if clip:
 		clip.update_content_length_from_metadata(tempo, ppq)
 		_apply_length_to_placeholder_instances(clip)
+		_reflow_drop_sequences(clip)
+
+
+## Keep a clip request's AudioFileService result that arrived before the load_state naming
+## its req_id. False when `req_id` is not a clip load request (the caller drops the message).
+func _hold_early_clip_event(req_id: String, address: String, args: Array) -> bool:
+	if not req_id.begins_with(CLIP_REQ_PREFIX):
+		return false
+	if not _early_clip_events.has(req_id):
+		while _early_clip_events.size() >= MAX_EARLY_CLIP_REQUESTS:
+			_early_clip_events.erase(_early_clip_events.keys()[0])
+		_early_clip_events[req_id] = []
+	_early_clip_events[req_id].append([address, args])
+	logger.info("[Project] %s for req %s arrived before its load_state; held" % [address, req_id])
+	return true
+
+
+## Apply the held results of `req_id`, in arrival order, now that its clip is known. Results of a
+## request that is no longer the clip's current one (failed, superseded) are discarded.
+func _replay_early_clip_events(req_id: String) -> void:
+	if req_id.is_empty() or not _early_clip_events.has(req_id):
+		return
+	var events: Array = _early_clip_events[req_id]
+	_early_clip_events.erase(req_id)
+	if _get_clip_by_req_id(req_id) == null:
+		return
+	for event: Array in events:
+		match event[0]:
+			"/audiofile/decode/ready":
+				_on_audiofile_decode_ready(event[1])
+			"/audiofile/waveform/ready":
+				_on_audiofile_waveform_ready(event[1])
 
 
 ## Remember the create command of an instance dropped on the timeline before its audio file's
@@ -652,6 +701,80 @@ func _apply_length_to_placeholder_instances(clip: Clip) -> void:
 		cmd.duration_ticks = length
 
 
+## Remember clips dropped together as one sequence from `start_tick` (`cmds` in order, already
+## executed as one history step). Each time one of their files reports its length the group is
+## re-packed back to back at the clips' lengths (`_reflow_drop_sequences`).
+func track_drop_sequence(start_tick: int, cmds: Array) -> void:
+	var members: Array = []
+	for cmd: ClipInstanceCreateCommand in cmds:
+		if cmd == null or cmd.instance == null:
+			continue
+		members.append({"cmd": cmd, "start": cmd.instance.start_ticks, "length": cmd.instance.duration_ticks})
+	if members.size() > 1 and not _drop_sequence_resolved(members):
+		_drop_sequences.append({"start": start_tick, "members": members})
+
+
+## Re-pack the drop sequences holding `clip` now that its length is known. Like the placeholder
+## fix-up this is part of the drop, not a user edit: no history entry, but the create commands are
+## updated so redo lays the group out the same way.
+## A sequence is let go, as laid out, once every length is known, when the user moved or resized
+## one of its clips, or when the re-packed group would overlap another clip on the track.
+func _reflow_drop_sequences(clip: Clip) -> void:
+	for seq: Dictionary in _drop_sequences.duplicate():
+		var members: Array = seq.members
+		if members.any(func(m: Dictionary) -> bool: return m.cmd.clip == clip):
+			_reflow_drop_sequence(seq)
+
+
+func _reflow_drop_sequence(seq: Dictionary) -> void:
+	var members: Array = seq.members
+	var exclude: Array[ClipInstance] = []
+	for m: Dictionary in members:
+		var inst: ClipInstance = m.cmd.instance
+		if inst == null or inst.start_ticks != m.start or inst.duration_ticks != m.length:
+			logger.info("[Project] Dropped clip group was edited; it no longer follows file lengths")
+			_drop_sequences.erase(seq)
+			return
+		exclude.append(inst)
+	var layout: Array = []
+	var pos: int = seq.start
+	for m: Dictionary in members:
+		var length: int = m.cmd.clip.content_length_ticks
+		if length <= 0:
+			length = m.length
+		layout.append([pos, length])
+		pos += length
+	var track: Track = members[0].cmd.track
+	if track and track.has_clip_overlap(seq.start, pos - seq.start, exclude):
+		logger.warn("[Project] Dropped clips at their file lengths would overlap another clip; left as placed")
+		_drop_sequences.erase(seq)
+		return
+	for i in members.size():
+		var m: Dictionary = members[i]
+		var inst: ClipInstance = m.cmd.instance
+		var start: int = layout[i][0]
+		var length: int = layout[i][1]
+		if inst.loop_length_ticks == m.length:
+			inst.loop_length_ticks = length
+		inst.set_position(start)
+		inst.set_duration(length)
+		m.cmd.start_ticks = start
+		m.cmd.duration_ticks = length
+		m.start = start
+		m.length = length
+	if _drop_sequence_resolved(members):
+		_drop_sequences.erase(seq)
+
+
+## True when every clip of the sequence has its final length (MIDI clips, decoded audio).
+func _drop_sequence_resolved(members: Array) -> bool:
+	for m: Dictionary in members:
+		var clip: Clip = m.cmd.clip
+		if clip.type == Clip.ClipType.AUDIO and (clip.audio_frames <= 0 or clip.audio_sample_rate <= 0):
+			return false
+	return true
+
+
 ## Requests of the Browser's preview and info panel (PreviewPlayer); they belong to no clip or device.
 func _is_browser_request(req_id: String) -> bool:
 	return req_id.begins_with(PreviewPlayer.INFO_REQ_PREFIX) or req_id.begins_with("preview:")
@@ -682,6 +805,8 @@ func _on_audiofile_waveform_ready(args: Array) -> void:
 		return
 	var source := _waveform_for_req(str(args[0]))
 	if source == null:
+		if _hold_early_clip_event(str(args[0]), "/audiofile/waveform/ready", args):
+			return
 		logger.warn("[Project] waveform/ready for untracked req %s dropped" % str(args[0]))
 		return
 	logger.info("[Project] waveform/ready req=%s path=%s" % [str(args[0]), str(args[1])])
@@ -742,6 +867,7 @@ func disconnect_from_engine() -> void:
 	_unregister_osc_listeners()
 	_clip_request_lookup.clear()
 	_request_clip_lookup.clear()
+	_early_clip_events.clear()
 	for clip in clips.values():
 		if clip and clip.type == Clip.ClipType.AUDIO:
 			clip.apply_load_state(Clip.LoadState.UNLOADED, "", "Disconnected")

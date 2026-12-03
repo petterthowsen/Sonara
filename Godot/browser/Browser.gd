@@ -71,6 +71,8 @@ var _split_offsets: Dictionary = {}
 
 ## Browser preview model (spec 037); the engine plays the sample.
 var preview: PreviewPlayer = null
+## Most audio files whose lengths a multi-asset drag asks the engine for up front.
+const MAX_DRAG_PREFETCH := 64
 ## While on, selecting an audio row on the Samples tab plays it.
 var _audition_enabled := false
 var _tab_buttons: Dictionary = {}  # Asset.TYPE -> Button
@@ -1358,6 +1360,12 @@ func _get_drag_data_tree(at_position: Vector2, tree: Tree) -> Variant:
 
 	for asset in assets:
 		asset_requested_drag.emit(asset)
+	if assets.size() > 1 and preview:
+		# A group drop on the timeline lays the clips out at their lengths: fetch them now
+		# (a bounded number, since a cancelled drag wastes the work).
+		for asset in assets.slice(0, MAX_DRAG_PREFETCH):
+			if asset.is_audio():
+				preview.prefetch_info(asset.path)
 	if assets.size() == 1:
 		return assets[0]
 	elif assets.size() > 1:

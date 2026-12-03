@@ -6,6 +6,14 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Dropping several audio files from the Browser onto a track places them one after another from the drop point, each at its file's length, as one undo step. The drop is refused when the clips would overlap a clip already on the track.
+
+### Fixed
+
+- An audio file dropped from the Browser onto a track sometimes stayed at the 4-beat placeholder length (and showed no waveform) instead of taking the file's length. This happened with short samples when the engine finished decoding before it reported the load as started.
+
 ## [0.3.1-beta.1] - 2026-12-03
 
 ### Changed

@@ -295,66 +295,45 @@ func _on_double_click(pos: Vector2) -> void:
 # ============================================================================
 # DROP SUPPORT (Asset drops from Browser)
 # ============================================================================
-func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
-	"""Accept Asset drops from Browser onto tracks that hold clips."""
-	if track == null or not track.has_clips():
-		return false
-	if not data is Asset:
-		return false
+func _can_drop_data(at_position: Vector2, data: Variant) -> bool:
+	"""Accept Asset drops (one asset or the Browser's multi-select array) on tracks that hold clips.
+	A group of assets needs room for all of them back to back (see AssetClipDrop)."""
+	var assets := AssetClipDrop.assets_of(data)
 	# A group plays MIDI into its own chain; audio files are refused there (spec 049).
-	if (data as Asset).is_audio() and not track.accepts_audio_clips():
+	if not AssetClipDrop.accepts(track, assets):
 		return false
-	return true
+	if assets.size() == 1:
+		return true
+	var project: Project = Sonara.editor.project if Sonara and Sonara.editor else null
+	return timeline != null and AssetClipDrop.can_drop(project, track, assets, _drop_tick_at(at_position))
 
 
 func _drop_data(at_position: Vector2, data: Variant) -> void:
-	"""Create clip from dropped Asset."""
-	if not data is Asset:
+	"""Create clips from the dropped Asset(s), back to back from the drop point."""
+	var assets := AssetClipDrop.assets_of(data)
+	if assets.is_empty():
 		return
 
 	if not track or not Sonara or not Sonara.editor or not Sonara.editor.project:
 		logger.error("Drop failed: missing dependencies")
 		return
-
-	var asset = data as Asset
-	var project = Sonara.editor.project
-	if asset.is_audio() and not track.accepts_audio_clips():
-		return
-
-	# Convert drop position to timeline ticks
 	if not timeline:
 		logger.error("Drop failed: no timeline reference")
 		return
 
-	var drop_ticks = timeline.pixels_to_ticks(at_position.x)
+	var created := AssetClipDrop.commit(Sonara.editor.project, track, assets, _drop_tick_at(at_position))
+	if created.is_empty():
+		logger.warn("Drop skipped - no adequate space for %d clips" % assets.size())
+		return
+	logger.info("Created %d clip(s) from: %s" % [created.size(), ", ".join(assets.map(func(a: Asset) -> String: return a.get_display_name()))])
 
-	# Snap to grid using shared GridHelper
-	if timeline and timeline.grid_helper:
+
+## Timeline tick of a drop at local `at_position`, snapped to the grid.
+func _drop_tick_at(at_position: Vector2) -> int:
+	var drop_ticks := int(timeline.pixels_to_ticks(at_position.x))
+	if timeline.grid_helper:
 		drop_ticks = timeline.grid_helper.snap_ticks(drop_ticks)
-
-	# Create clip from asset
-	var clip = project.create_clip_from_asset(asset, track.color, drop_ticks)
-
-	# Use the file's duration right away when it is already known (same conversion as the decode
-	# callback); otherwise the clip is still at its placeholder length until the engine reports it.
-	var duration_known = clip.type == Clip.ClipType.AUDIO and clip.audio_frames > 0 and clip.audio_sample_rate > 0
-	if duration_known:
-		clip.update_content_length_from_metadata(project.tempo, project.ppq)
-
-	# create_clip_from_asset already adds to the pool; only the instance is undoable here
-	var instance_duration = clip.content_length_ticks
-	var create_cmd := ClipInstanceCreateCommand.new(
-		track, clip, drop_ticks, instance_duration, project, false
-	)
-	HistoryUtil.execute(create_cmd)
-	if clip.type == Clip.ClipType.AUDIO and not duration_known:
-		# The decode callback will stretch this instance (and the command's redo data) to the file length
-		project.track_placeholder_instance(clip, create_cmd)
-
-	logger.info("Created %s clip from: %s" % [
-		"audio" if asset.is_audio() else "MIDI",
-		asset.get_display_name()
-	])
+	return drop_ticks
 
 
 # ============================================================================
