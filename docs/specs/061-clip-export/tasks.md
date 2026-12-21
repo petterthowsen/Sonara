@@ -10,7 +10,7 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
 
 ## Phase 1 — Engine: isolation and the pre-device tap
 
-- [ ] **T-001** [REQ-004, REQ-016] Add `RenderJob.solo_instance` and the mute swap around
+- [x?] **T-001** [REQ-004, REQ-016] Add `RenderJob.solo_instance` and the mute swap around
   `process_audio` in `Render::render_block`; `find_unready` waits only for the target's clip;
   a missing instance fails the job before rendering.
   - _Files_: `Engine/src/audio/render/mod.rs`, `Engine/src/audio/render/worker.rs`
@@ -18,7 +18,7 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
   - _Verify_: `cargo test solo_` (the four `solo_*` tests and `clip_after_a_loud_clip_starts_silent`)
   - _Depends on_: —
 
-- [ ] **T-002** [REQ-005] Add `RenderOutputs.pre_stems` and `Tap.pre_devices`: copy the channel
+- [x?] **T-002** [REQ-005] Add `RenderOutputs.pre_stems` and `Tap.pre_devices`: copy the channel
   buffer between `process_audio` and `mix_and_output`, no latency skip; include pre-stems in
   `paths()` and `validate`.
   - _Files_: `Engine/src/audio/render/mod.rs`, `Engine/src/audio/render/worker.rs`
@@ -29,7 +29,7 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
 
 ## Phase 2 — Engine: per-file options
 
-- [ ] **T-003** [REQ-010, REQ-011, REQ-012] `render/post.rs`: `PostOptions` and `finalize`
+- [x?] **T-003** [REQ-010, REQ-011, REQ-012] `render/post.rs`: `PostOptions` and `finalize`
   (measure pass, write pass, rename, clean up on error and cancel); `WavOutput` with a channel
   count and a float `.part` reader. Look up hound's reader API with Context7 first.
   - _Files_: `Engine/src/audio/render/post.rs` (new), `Engine/src/audio/render/wav.rs`,
@@ -38,7 +38,7 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
   - _Verify_: `cargo test post::` (the six `post.rs` tests), `cargo test writes_and_renames`
   - _Depends on_: —
 
-- [ ] **T-004** [REQ-013] Use it in the worker: Float32 intermediates when options are set,
+- [x?] **T-004** [REQ-013] Use it in the worker: Float32 intermediates when options are set,
   `finalize` per tap in `Render::run`, for master, stems and pre-stems alike; cancel during
   finalize leaves no file.
   - _Files_: `Engine/src/audio/render/worker.rs`
@@ -49,14 +49,14 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
 
 ## Phase 3 — Protocol
 
-- [ ] **T-005** [REQ-003–005, REQ-010–013] Parse the option groups in `parse_render_start`.
+- [x?] **T-005** [REQ-003–005, REQ-010–013] Parse the option groups in `parse_render_start`.
   - _Files_: `Engine/src/osc/routes/render.rs`
   - _Output_: `/render/start` carries `solo_instance`, `pre_stem`, `normalize`, `mono`,
     `trim_silence`
   - _Verify_: `cargo test render_start_`
   - _Depends on_: T-001, T-002, T-003
 
-- [ ] **T-006** [REQ-014] Check the job hand-off in `command_worker/render.rs` (a start sent in
+- [x?] **T-006** [REQ-014] Check the job hand-off in `command_worker/render.rs` (a start sent in
   reply to `/render/done` must not be rejected as "still running"); fix as in the design if
   needed. Then `cargo fmt` and the full `cargo test`.
   - _Files_: `Engine/src/audio/command_worker/render.rs`
@@ -64,8 +64,13 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
   - _Verify_: a test that starts a second job right after the first reports done, or a written
     note in the task of why the race can't happen; `cargo test` summary reported
   - _Depends on_: T-005
+  - _Note_: the race was real: `RenderHandle::is_finished` was the thread's `JoinHandle::is_finished`,
+    and the worker sends `RenderDone` just before it exits. Fixed without blocking the command
+    thread: the worker sets a `reported` flag (after handing the engine back, before sending the
+    outcome) and `is_finished` is true once it is set. Test:
+    `handle_is_finished_once_the_outcome_is_reported`. The full `cargo test` run is left to T-013.
 
-- [ ] **T-007** [REQ-all] Document the option groups, the `/render/done` path order and the
+- [x?] **T-007** [REQ-all] Document the option groups, the `/render/done` path order and the
   hand-off in `docs/subsystems/osc-protocol.md`.
   - _Files_: `docs/subsystems/osc-protocol.md`
   - _Output_: protocol doc matches the parser
@@ -74,7 +79,7 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
 
 ## Phase 4 — Godot: service and plan
 
-- [ ] **T-008** [REQ-003, REQ-014, REQ-015] `RenderService`: new option keys in `start` and
+- [x?] **T-008** [REQ-003, REQ-014, REQ-015] `RenderService`: new option keys in `start` and
   `validate`; `start_batch`, the queue, `batch_progress`, `batch_finished`, batch `cancel`.
   - _Files_: `Godot/core/RenderService.gd`, `Godot/tests/test_render_service.gd`
   - _Output_: sequential jobs with overall progress, cancel and failure reporting
@@ -83,7 +88,7 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
     `_test_batch_failure_reports_file`)
   - _Depends on_: T-005 (message shape)
 
-- [ ] **T-009** [REQ-005, REQ-007, REQ-008, REQ-009] `ClipExportPlan`: file names, jobs per
+- [x?] **T-009** [REQ-005, REQ-007, REQ-008, REQ-009] `ClipExportPlan`: file names, jobs per
   level, Clip only availability, possibly-silent clips, existing files.
   - _Files_: `Godot/export/ClipExportPlan.gd` (new), `Godot/tests/test_clip_export_plan.gd` (new)
   - _Output_: everything the dialog needs, testable without UI
@@ -92,7 +97,7 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
 
 ## Phase 5 — Godot: UI
 
-- [ ] **T-010** [REQ-002, REQ-005, REQ-006, REQ-008–013] Extend the export dialog scene and
+- [x?] **T-010** [REQ-002, REQ-005, REQ-006, REQ-008–013] Extend the export dialog scene and
   script: source choice, clip section, per-file options, folder picking, confirmation prompts,
   batch progress, saved settings under `CONFIG_KEY`.
   - _Files_: `Godot/export/ExportAudioDialog.tscn`, `Godot/export/ExportAudioDialog.gd`,
@@ -102,7 +107,7 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
     existing `_test_dialog_options`)
   - _Depends on_: T-009
 
-- [ ] **T-011** [REQ-001] `%ExportClips` in the clip context menu, `export_requested`, Timeline
+- [x?] **T-011** [REQ-001] `%ExportClips` in the clip context menu, `export_requested`, Timeline
   wiring, `Editor.show_export_audio_dialog(clip_instances)`.
   - _Files_: `Godot/arranger/timeline/ClipContextMenu.tscn`,
     `Godot/arranger/timeline/ClipContextMenu.gd`, `Godot/arranger/timeline/Timeline.gd`,
@@ -114,13 +119,14 @@ need one. New UI goes into the `.tscn` scenes with `%UniqueName` nodes.
 
 ## Phase 6 — Docs
 
-- [ ] **T-012** [REQ-all] `CHANGELOG.md`, the export paragraph in
+- [x?] **T-012** [REQ-all] `CHANGELOG.md`, the export paragraph in
   `docs/subsystems/godot-architecture.md`, glossary entries in `CONTEXT.md`; comment on issue #49
   with what this covers and what remains (bounce in place).
   - _Files_: `CHANGELOG.md`, `docs/subsystems/godot-architecture.md`, `CONTEXT.md`
   - _Output_: feature documented
   - _Verify_: files mention Export clips and the three effects levels; the issue comment exists
   - _Depends on_: T-011
+  - _Note_: docs done; the comment on issue #49 is not posted yet (left for the user).
 
 ## Phase 7 — Verification
 

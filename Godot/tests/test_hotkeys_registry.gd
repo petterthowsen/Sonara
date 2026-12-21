@@ -21,6 +21,8 @@ func run_tests() -> void:
 	_test_coerce()
 	_test_double_tap()
 	_test_no_project_input_duplicates()
+	_test_split_at_playhead_default()
+	_test_clip_editor_split_default()
 
 
 func _key(keycode: Key, mods := {}, physical := false) -> InputEventKey:
@@ -207,3 +209,41 @@ func _test_no_project_input_duplicates() -> void:
 		if ProjectSettings.has_setting("input/" + a.id):
 			dup.append(a.id)
 	_assert(dup.is_empty(), "no registry id is defined in project.godot: %s" % str(dup))
+
+
+## Spec 059: Split at playhead defaults to S in the arranger, and a default never takes a chord
+## the user already bound to an overlapping action.
+func _test_split_at_playhead_default() -> void:
+	var id := "arranger_split_at_playhead"
+	var a := HotkeyActions.get_action(id)
+	_assert(not a.is_empty() and a.context == "arranger" and a.group == "Arranger" and a.defaults == ["S"],
+			"Split at playhead is an Arranger action with default S")
+	_assert(Settings.get_setting("shortcuts/" + id) != null, "it is listed in the hotkey settings")
+	_assert(Hotkeys.get_chords(id) == ["S"] and Hotkeys.pressed(_key(KEY_S), id), "S presses it")
+	Settings.set_value("shortcuts/edit_duplicate", ["S"])
+	_assert(Hotkeys.get_chords(id).is_empty(), "a user binding of S elsewhere leaves it unbound")
+	_assert(not Hotkeys.pressed(_key(KEY_S), id), "S no longer presses it")
+	_assert(Hotkeys.find_conflicts("edit_duplicate", "S").is_empty(), "so the user's S has no conflict")
+	Settings.set_value("shortcuts/edit_duplicate", ["Ctrl+D"])
+	_assert(Hotkeys.pressed(_key(KEY_S), id), "S is back once the user moves their binding")
+	Settings.set_value("shortcuts/" + id, ["Shift+S"])
+	Settings.set_value("shortcuts/edit_duplicate", ["S", "Ctrl+D"])
+	_assert(Hotkeys.get_chords(id) == ["Shift+S"], "an explicit binding is never dropped")
+	Settings.set_value("shortcuts/edit_duplicate", ["Ctrl+D"])
+	Settings.set_value("shortcuts/" + id, ["S"])
+
+
+## Spec 062: Split audio clip at playhead is a Clip Editor action with default S, which conflicts
+## with no other default (no note-editor action uses S) and yields to a user binding.
+func _test_clip_editor_split_default() -> void:
+	var id := "clip_editor_split_at_playhead"
+	var a := HotkeyActions.get_action(id)
+	_assert(not a.is_empty() and a.context == "clip_editor" and a.group == "Clip Editor" and a.defaults == ["S"],
+			"Split audio clip at playhead is a Clip Editor action with default S")
+	_assert(Settings.get_setting("shortcuts/" + id) != null, "it is listed in the hotkey settings")
+	_assert(Hotkeys.pressed(_key(KEY_S), id), "S presses it")
+	_assert(Hotkeys.find_conflicts(id, "S").is_empty(), "S conflicts with no other clip editor action")
+	Settings.set_value("shortcuts/notes_quantize", ["S"])
+	_assert(Hotkeys.get_chords(id).is_empty(), "a user binding of S on a note action leaves it unbound")
+	Settings.set_value("shortcuts/notes_quantize", ["Ctrl+Q"])
+	_assert(Hotkeys.pressed(_key(KEY_S), id), "S is back once the user moves their binding")

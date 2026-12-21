@@ -6,7 +6,7 @@
 oversampling_override = 1.0
 title = "Export audio"
 position = Vector2i(0, 36)
-size = Vector2i(560, 640)
+size = Vector2i(600, 700)
 visible = false
 transient = true
 force_native = true
@@ -38,11 +38,23 @@ theme_override_constants/h_separation = 12
 theme_override_constants/v_separation = 8
 columns = 2
 
+[node name="SourceLabel" type="Label" parent="Background/Margin/VBox/Form"]
+layout_mode = 2
+text = "Export"
+
+[node name="SourceOption" type="OptionButton" parent="Background/Margin/VBox/Form"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "The mix and channel stems over a range, or one file per selected clip"
+
 [node name="RangeLabel" type="Label" parent="Background/Margin/VBox/Form" unique_id=1881633453]
+unique_name_in_owner = true
 layout_mode = 2
 text = "Range"
 
 [node name="RangeRow" type="HBoxContainer" parent="Background/Margin/VBox/Form" unique_id=457218486]
+unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 
@@ -85,7 +97,42 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="OptionsLabel" type="Label" parent="Background/Margin/VBox/Form"]
+layout_mode = 2
+text = "Each file"
+
+[node name="OptionsRow" type="HBoxContainer" parent="Background/Margin/VBox/Form"]
+layout_mode = 2
+
+[node name="NormalizeCheck" type="CheckBox" parent="Background/Margin/VBox/Form/OptionsRow"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Scale each file so its loudest sample reaches the target"
+text = "Normalize to"
+
+[node name="NormalizeSpin" type="SpinBox" parent="Background/Margin/VBox/Form/OptionsRow"]
+unique_name_in_owner = true
+layout_mode = 2
+min_value = -24.0
+max_value = 0.0
+step = 0.1
+value = -1.0
+suffix = "dBFS"
+
+[node name="MonoCheck" type="CheckBox" parent="Background/Margin/VBox/Form/OptionsRow"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Write one channel: the average of left and right"
+text = "Mono"
+
+[node name="TrimCheck" type="CheckBox" parent="Background/Margin/VBox/Form/OptionsRow"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Drop silence (below -60 dBFS) at the start and end, keeping 1 ms before and 10 ms after"
+text = "Trim silence"
+
 [node name="FileLabel" type="Label" parent="Background/Margin/VBox/Form" unique_id=192693939]
+unique_name_in_owner = true
 layout_mode = 2
 text = "File"
 
@@ -103,6 +150,47 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "Browse…"
 
+[node name="ClipSection" type="VBoxContainer" parent="Background/Margin/VBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="ClipForm" type="GridContainer" parent="Background/Margin/VBox/ClipSection"]
+layout_mode = 2
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 8
+columns = 2
+
+[node name="EffectsLabel" type="Label" parent="Background/Margin/VBox/ClipSection/ClipForm"]
+layout_mode = 2
+text = "Effects"
+
+[node name="EffectsOption" type="OptionButton" parent="Background/Margin/VBox/ClipSection/ClipForm"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Clip only: the clip as placed, no devices (audio clips only). Track effects: through the track's channel. Track and master effects: as heard in the mix."
+
+[node name="PrefixLabel" type="Label" parent="Background/Margin/VBox/ClipSection/ClipForm"]
+layout_mode = 2
+text = "Name prefix"
+
+[node name="PrefixEdit" type="LineEdit" parent="Background/Margin/VBox/ClipSection/ClipForm"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "optional, e.g. sfx_"
+
+[node name="ClipInfo" type="Label" parent="Background/Margin/VBox/ClipSection"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_colors/font_color = Color(0.6509804, 0.6509804, 0.6509804, 1)
+autowrap_mode = 3
+text_overrun_behavior = 3
+
 [node name="MasterCheck" type="CheckBox" parent="Background/Margin/VBox" unique_id=323696773]
 unique_name_in_owner = true
 layout_mode = 2
@@ -110,6 +198,7 @@ button_pressed = true
 text = "Master mix"
 
 [node name="StemsLabel" type="Label" parent="Background/Margin/VBox" unique_id=1050265099]
+unique_name_in_owner = true
 layout_mode = 2
 text = "Stems: one WAV per checked channel, written next to the file above"
 
@@ -148,3 +237,10 @@ title = "Export audio to"
 access = 2
 filters = PackedStringArray("*.wav ; WAV audio")
 use_native_dialog = true
+
+[node name="ConfirmDialog" type="ConfirmationDialog" parent="."]
+unique_name_in_owner = true
+title = "Export clips"
+ok_button_text = "Continue"
+cancel_button_text = "Go back"
+dialog_autowrap = true

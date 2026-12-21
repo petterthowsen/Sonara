@@ -19,6 +19,8 @@
 [ext_resource type="Texture2D" uid="uid://450on84vw3q3" path="res://assets/icons/unlink-2.svg" id="icon_makeuniquepertrack"]
 [ext_resource type="Texture2D" uid="uid://cwlv0e8j2i413" path="res://assets/icons/volume-x.svg" id="icon_mutetoggle"]
 [ext_resource type="Texture2D" uid="uid://ddyiilul4naja" path="res://assets/icons/audio-waveform.svg" id="icon_normalize"]
+[ext_resource type="Texture2D" uid="uid://bk68c8hafymqj" path="res://assets/icons/audio-lines.svg" id="icon_slice"]
+[ext_resource type="Texture2D" uid="uid://bgck3c3hi46iy" path="res://assets/icons/file-music.svg" id="icon_exportclips"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_mute"]
 bg_color = Color(0.8, 0.41333333, 0, 1)
@@ -113,6 +115,16 @@ tooltip_text = "Set the clip gain so the loudest sample of its source file reach
 focus_mode = 0
 text = "Normalize"
 icon = ExtResource("icon_normalize")
+expand_icon = true
+
+[node name="Slice" type="Button" parent="VBoxContainer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+tooltip_text = "Cut the clip where its sounds start, or remove the silence between them"
+focus_mode = 0
+text = "Slice…"
+icon = ExtResource("icon_slice")
 expand_icon = true
 
 [node name="CutCopy" type="HBoxContainer" parent="VBoxContainer" unique_id=2088129798]
@@ -251,6 +263,16 @@ focus_mode = 0
 tooltip_text = "Give this track its own copy of the clip, shared by this track's instances"
 text = "Make Unique Per Track"
 icon = ExtResource("icon_makeuniquepertrack")
+expand_icon = true
+
+[node name="ExportClips" type="Button" parent="VBoxContainer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+tooltip_text = "Render each selected clip to its own WAV file"
+focus_mode = 0
+text = "Export clips…"
+icon = ExtResource("icon_exportclips")
 expand_icon = true
 
 [node name="Delete" type="Button" parent="VBoxContainer" unique_id=749149364]

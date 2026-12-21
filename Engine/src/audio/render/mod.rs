@@ -7,6 +7,7 @@
 //! worker locks the state for one block at a time, so the command thread stays responsive, and
 //! writes files with the lock released.
 
+pub mod post;
 mod wav;
 mod worker;
 
@@ -21,8 +22,9 @@ use super::analysis::Resolution;
 use super::commands::EngineStatus;
 use super::state::EngineState;
 use super::stream::MAX_BLOCK_FRAMES;
-use super::types::{ChannelId, Tick};
+use super::types::{ChannelId, ClipInstanceId, Tick, TrackId};
 
+pub use post::PostOptions;
 pub use worker::{run_render, RenderError};
 
 /// Frames rendered per block when the job doesn't say.
@@ -77,21 +79,32 @@ impl WavFormat {
 
 /// Files a render writes. Stems are each channel's post-fader, post-pan output, the same audio
 /// that channel sends on to its output (a muted channel, or one silenced by solo, is silent).
+/// Pre-device stems (spec 061) are the channel's audio before its devices, fader and pan: the
+/// clips it plays, as placed.
 #[derive(Debug, Clone, Default)]
 pub struct RenderOutputs {
     pub master: Option<PathBuf>,
     pub stems: Vec<(ChannelId, PathBuf)>,
+    pub pre_stems: Vec<(ChannelId, PathBuf)>,
     pub format: WavFormat,
+    /// Applied to every file once it is rendered (normalize, mono, trim silence).
+    pub post: PostOptions,
 }
 
 impl RenderOutputs {
-    /// Every path, master first, in the order `RenderDone` reports them.
+    /// Every path, in the order `RenderDone` reports them: master, stems, pre-device stems.
     pub fn paths(&self) -> Vec<PathBuf> {
         self.master
             .iter()
             .cloned()
             .chain(self.stems.iter().map(|(_, path)| path.clone()))
+            .chain(self.pre_stems.iter().map(|(_, path)| path.clone()))
             .collect()
+    }
+
+    /// True when the job writes no audio file.
+    pub fn is_empty(&self) -> bool {
+        self.master.is_none() && self.stems.is_empty() && self.pre_stems.is_empty()
     }
 }
 
@@ -142,6 +155,9 @@ pub struct RenderJob {
     pub analysis: Option<AnalysisSpec>,
     /// Set by `CancelRender`; the worker checks it between blocks.
     pub cancel: Arc<AtomicBool>,
+    /// Clip export (spec 061): only this instance plays, even when muted; every other clip
+    /// instance is silent for the render.
+    pub solo_instance: Option<(TrackId, ClipInstanceId)>,
 }
 
 impl RenderJob {
@@ -157,6 +173,7 @@ impl RenderJob {
             outputs: RenderOutputs::default(),
             analysis: None,
             cancel: Arc::new(AtomicBool::new(false)),
+            solo_instance: None,
         }
     }
 
@@ -200,9 +217,18 @@ impl RenderJob {
                 tail, MAX_TAIL_SECONDS
             ));
         }
-        if self.outputs.master.is_none() && self.outputs.stems.is_empty() && self.analysis.is_none()
-        {
+        if self.outputs.is_empty() && self.analysis.is_none() {
             return Err("the job has no outputs".to_string());
+        }
+        if let Some(db) = self.outputs.post.normalize_db {
+            if !db.is_finite() || !(post::MIN_NORMALIZE_DB..=post::MAX_NORMALIZE_DB).contains(&db) {
+                return Err(format!(
+                    "normalize target {} dBFS is outside {}–{} dBFS",
+                    db,
+                    post::MIN_NORMALIZE_DB,
+                    post::MAX_NORMALIZE_DB
+                ));
+            }
         }
         let mut paths = self.outputs.paths();
         paths.extend(self.analysis.iter().map(|a| a.path.clone()));
@@ -223,6 +249,10 @@ impl RenderJob {
 pub struct RenderHandle {
     job_id: String,
     cancel: Arc<AtomicBool>,
+    /// Set by the worker once the engine is handed back, just before it reports the outcome.
+    /// A batch (spec 061) answers `/render/done` with the next `/render/start`, which can arrive
+    /// before the thread has exited; the flag lets that start through.
+    reported: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
 
@@ -235,6 +265,8 @@ impl RenderHandle {
     ) -> std::io::Result<Self> {
         let job_id = job.job_id.clone();
         let cancel = Arc::clone(&job.cancel);
+        let reported = Arc::new(AtomicBool::new(false));
+        let reported_by_worker = Arc::clone(&reported);
         let thread = thread::Builder::new()
             .name("engine-render".to_string())
             .spawn(move || {
@@ -254,11 +286,13 @@ impl RenderHandle {
                         }
                     }
                 };
+                reported_by_worker.store(true, Ordering::Release);
                 let _ = status_tx.send(status);
             })?;
         Ok(Self {
             job_id,
             cancel,
+            reported,
             thread,
         })
     }
@@ -272,9 +306,10 @@ impl RenderHandle {
         self.cancel.store(true, Ordering::Release);
     }
 
-    /// True once the worker has restored the engine and reported the outcome.
+    /// True once the worker has restored the engine and reported the outcome (the thread may
+    /// still be exiting).
     pub fn is_finished(&self) -> bool {
-        self.thread.is_finished()
+        self.reported.load(Ordering::Acquire) || self.thread.is_finished()
     }
 }
 
@@ -319,5 +354,70 @@ mod tests {
         let mut job = job_with_master();
         job.outputs.stems.push((2, PathBuf::from("/tmp/mix.wav")));
         assert!(job.validate(48_000).unwrap_err().contains("two outputs"));
+
+        // A pre-device stem alone is an output, and shares the duplicate-path check.
+        let mut job = job_with_master();
+        job.outputs.master = None;
+        job.outputs
+            .pre_stems
+            .push((2, PathBuf::from("/tmp/clip.wav")));
+        assert!(job.validate(48_000).is_ok());
+        job.outputs.stems.push((2, PathBuf::from("/tmp/clip.wav")));
+        assert!(job.validate(48_000).unwrap_err().contains("two outputs"));
+
+        let mut job = job_with_master();
+        job.outputs.post.normalize_db = Some(-1.0);
+        assert!(job.validate(48_000).is_ok());
+        job.outputs.post.normalize_db = Some(0.5);
+        assert!(job.validate(48_000).unwrap_err().contains("normalize"));
+        job.outputs.post.normalize_db = Some(-30.0);
+        assert!(job.validate(48_000).is_err());
+        job.outputs.post.normalize_db = Some(f32::NAN);
+        assert!(job.validate(48_000).is_err());
+    }
+
+    /// Spec 061: a batch starts the next job as soon as `RenderDone` arrives, which can be before
+    /// the worker thread has exited.
+    #[test]
+    fn handle_is_finished_once_the_outcome_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = EngineState::default();
+        state.device_sample_rate = 48_000.0;
+        state.ensure_master_channel(MAX_BLOCK_FRAMES);
+        let state = Arc::new(Mutex::new(state));
+        let (status_tx, status_rx) = crossbeam::channel::unbounded();
+        let mut job = RenderJob::new("first", 0, 960);
+        job.outputs.master = Some(dir.path().join("first.wav"));
+        let handle = RenderHandle::spawn(job, Arc::clone(&state), status_tx).unwrap();
+        loop {
+            match status_rx.recv().unwrap() {
+                EngineStatus::RenderDone { job_id, .. } => {
+                    assert_eq!(job_id, "first");
+                    break;
+                }
+                EngineStatus::RenderFailed { error, .. } => panic!("render failed: {error}"),
+                _ => {}
+            }
+        }
+        assert!(
+            handle.is_finished(),
+            "a start sent in reply would be rejected"
+        );
+        assert!(!state.lock().unwrap().is_rendering());
+    }
+
+    #[test]
+    fn paths_list_pre_stems_last() {
+        let mut job = job_with_master();
+        job.outputs.pre_stems.push((3, PathBuf::from("/tmp/c.wav")));
+        job.outputs.stems.push((2, PathBuf::from("/tmp/s.wav")));
+        assert_eq!(
+            job.outputs.paths(),
+            vec![
+                PathBuf::from("/tmp/mix.wav"),
+                PathBuf::from("/tmp/s.wav"),
+                PathBuf::from("/tmp/c.wav")
+            ]
+        );
     }
 }

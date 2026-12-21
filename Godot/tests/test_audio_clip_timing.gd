@@ -34,6 +34,7 @@ func run_tests() -> void:
 	_test_json_round_trip()
 	_test_tempo_rescale()
 	_test_waveform_mapping()
+	await _test_waveform_params_match_timeline_clip()
 	await _test_badge()
 	await _test_inspector_controls()
 	await _test_gain_double_click()
@@ -164,6 +165,46 @@ func _test_waveform_mapping() -> void:
 	# A tempo map: Raw reads the tempo at the instance start
 	tm.add_point(0, 60.0)
 	_assert(is_equal_approx(_timing.frames_per_tick(raw, 0, tm, 120.0, 960, 48000.0), 48000.0 * 60.0 / (60.0 * 960.0)), "Raw follows the map at the start")
+
+
+## Spec 062 REQ-003/004: the shared mapping equals the arranger clip's for each stretch mode, with
+## a non-zero offset, so a source frame sits at the same tick in the clip editor's audio view.
+func _test_waveform_params_match_timeline_clip() -> void:
+	var dir := OS.get_cache_dir().path_join("sonara_test_audio_clip_timing")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("params.swp")
+	var writer: GDScript = load("res://tests/fixtures/PeakFileWriter.gd")
+	var amps := PackedFloat32Array()
+	amps.resize(1500)  # 96000 frames at 64 per block
+	amps.fill(0.5)
+	writer.write(path, [writer.blocks_from_amps(amps), writer.blocks_from_amps(amps)], 48000)
+	var project = load("res://data/Project.gd").new()
+	project.tempo = 120.0
+	project.ppq = 960
+	_assert(_timing.waveform_params(null, project, 100.0).is_empty(), "no instance: no params")
+	for mode in [0, 1, 2]:
+		var clip = _clip(90.0, mode)
+		var track = load("res://data/Track.gd").new(2)
+		var inst = _place(track, clip, 1920, 1920, 480)
+		_assert(_timing.waveform_params(inst, project, 100.0).is_empty(), "mode %d: no peak data, no params" % mode)
+		var data = load("res://support/waveform/WaveformData.gd").new()
+		data.load_file(path)
+		clip.audio_source.data = data
+		var params: Dictionary = _timing.waveform_params(inst, project, 100.0)
+		var ui = _timeline_clip(inst)
+		await process_frame
+		var view = ui.get("waveform_view")
+		_assert(not params.is_empty() and is_equal_approx(params.start_frame, view.start_frame)
+				and is_equal_approx(params.frames_per_pixel, view.frames_per_pixel),
+				"mode %d: params match the arranger clip (%s vs %.3f / %.3f)"
+				% [mode, str(params), view.start_frame, view.frames_per_pixel])
+		# The source frame drawn at the instance start is the one the engine plays there.
+		_assert(is_equal_approx(params.start_frame, 480.0 * params.frames_per_tick),
+				"mode %d: the instance start shows frame offset × frames per tick" % mode)
+		ui.queue_free()
+		await process_frame
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(dir)
 
 
 func _timeline_clip(inst):

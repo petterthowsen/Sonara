@@ -246,14 +246,18 @@ func _test_list_all_instrument_tracks() -> void:
 	var project := _make_project(3, 1)
 	var state: Object = _state_script.new()
 	var list := await _make_list(project, state)
-	_assert(list.listed_tracks().size() == 3, "lists the 3 instrument tracks, not the audio track")
-	_assert(list.items.get_child_count() == 3, "one item per listed track (no placeholder)")
+	# Audio tracks are listed too: track mode shows them in the audio view (spec 062 REQ-016).
+	_assert(list.listed_tracks().size() == 4, "lists the 3 instrument tracks and the audio track")
+	_assert(list.items.get_child_count() == 4, "one item per listed track (no placeholder)")
+	var folder: Object = project.create_bare_track("F", 2)  # Track.TrackType.FOLDER
+	await process_frame
+	_assert(not list.listed_tracks().has(folder), "a folder is not listed")
 
 	var changes := [0]
 	list.tracks_changed.connect(func(): changes[0] += 1)
 	var d: Object = project.create_bare_track("D", 1)
 	await process_frame
-	_assert(list.listed_tracks().has(d) and list.listed_tracks().size() == 4, "follows a track add")
+	_assert(list.listed_tracks().has(d) and list.listed_tracks().size() == 5, "follows a track add")
 	_assert(changes[0] >= 1, "tracks_changed emitted on add")
 
 	var b: Object = project.tracks[1]

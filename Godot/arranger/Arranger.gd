@@ -622,6 +622,9 @@ func _handle_input(event: InputEvent) -> void:
 			_resize_range(-1, 0)
 		elif Hotkeys.pressed(event, "arranger_range_start_right"):
 			_resize_range(1, 0)
+		elif Hotkeys.pressed(event, "arranger_split_at_playhead"):
+			timeline.split_at_playhead()
+			accept_event()
 		elif timeline.clip_selection_manager.has_selection():
 			if Hotkeys.pressed(event, "arranger_move_left"):
 				timeline.move_selection_by_ticks(-timeline.get_move_step_ticks())

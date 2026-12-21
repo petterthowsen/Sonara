@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+use super::post::{self, PartFile};
 use super::wav::WavOutput;
 use super::{AnalysisTaps, RenderJob, RenderTail};
 use crate::audio::analysis::{Analyzer, AnalyzerConfig};
@@ -63,7 +64,8 @@ impl From<String> for RenderError {
     }
 }
 
-/// Render `job` on this thread and return the files written (master first, then stems).
+/// Render `job` on this thread and return the files written (master first, then stems, then
+/// pre-device stems).
 ///
 /// The live callback outputs silence from the start until the engine is handed back; the
 /// transport is stopped first and its playhead restored afterwards, whether the render
@@ -105,6 +107,10 @@ fn lock(state: &Mutex<EngineState>) -> MutexGuard<'_, EngineState> {
 /// Audio of one channel to write, copied out of the state each block.
 struct Tap {
     channel_id: ChannelId,
+    /// Copy the channel before its devices, fader and pan run (a pre-device stem).
+    pre_devices: bool,
+    /// Where the finished file goes.
+    path: PathBuf,
     output: WavOutput,
     interleaved: Vec<f32>,
     /// The channel's path latency at render start: leading frames that are compensation delay,
@@ -232,6 +238,9 @@ struct Render<'a> {
     /// Device events (sleep, data streams) during the render go nowhere: devices are kept
     /// awake, and Godot doesn't need spectrum frames at render speed.
     device_events: Sender<EngineStatus>,
+    /// Clip instance mute flags saved around a solo block (`job.solo_instance`), in the state's
+    /// iteration order.
+    saved_mutes: Vec<bool>,
 }
 
 impl<'a> Render<'a> {
@@ -288,6 +297,7 @@ impl<'a> Render<'a> {
             tick_events: Vec::with_capacity(job.block_frames + 1),
             hardware_scratch: vec![0.0; job.block_frames * 2],
             device_events,
+            saved_mutes: Vec::new(),
         }
     }
 
@@ -312,10 +322,7 @@ impl<'a> Render<'a> {
         }
         self.render_tail(&mut taps, max_skip)?;
 
-        let mut paths = Vec::with_capacity(taps.len() + 1);
-        for tap in taps {
-            paths.push(tap.output.finish()?);
-        }
+        let mut paths = self.finish_files(taps)?;
         paths.extend(self.finish_analysis()?);
         let _ = self.status_tx.try_send(EngineStatus::RenderProgress {
             job_id: self.job.job_id.clone(),
@@ -324,14 +331,17 @@ impl<'a> Render<'a> {
         Ok(paths)
     }
 
-    /// Create the WAV files (as `.part` until they're complete), master first.
+    /// Create the WAV files (as `.part` until they're complete), in `RenderOutputs::paths`
+    /// order. With per-file options they are float intermediates for `finish_files`.
     fn open_outputs(&self) -> Result<Vec<Tap>, RenderError> {
         let outputs = &self.job.outputs;
-        let channels: Vec<(ChannelId, u64)> = {
+        // (channel, pre-devices, latency skip)
+        let channels: Vec<(ChannelId, bool, u64)> = {
             let state = lock(self.state);
             if let Some(&(missing, _)) = outputs
                 .stems
                 .iter()
+                .chain(&outputs.pre_stems)
                 .find(|(id, _)| !state.channels.contains_key(id))
             {
                 return Err(format!("channel {} doesn't exist", missing).into());
@@ -341,17 +351,27 @@ impl<'a> Render<'a> {
                 .iter()
                 .map(|_| MASTER_CHANNEL_ID)
                 .chain(outputs.stems.iter().map(|&(id, _)| id))
-                .map(|id| (id, path_latency(&state, id)))
+                .map(|id| (id, false, path_latency(&state, id)))
+                // Before the devices there is no compensation delay to skip.
+                .chain(outputs.pre_stems.iter().map(|&(id, _)| (id, true, 0)))
                 .collect()
         };
         let rate = self.sample_rate.round() as u32;
+        let staged = !outputs.post.is_noop();
         channels
             .into_iter()
             .zip(outputs.paths())
-            .map(|((channel_id, skip), path)| {
+            .map(|((channel_id, pre_devices, skip), path)| {
+                let output = if staged {
+                    WavOutput::create_intermediate(&path, rate)?
+                } else {
+                    WavOutput::create(&path, rate, outputs.format, 2)?
+                };
                 Ok(Tap {
                     channel_id,
-                    output: WavOutput::create(&path, rate, outputs.format)?,
+                    pre_devices,
+                    path,
+                    output,
                     interleaved: Vec::with_capacity(self.job.block_frames * 2),
                     skip,
                     seen: 0,
@@ -417,6 +437,50 @@ impl<'a> Render<'a> {
             range_frames: None,
             done: false,
         }))
+    }
+
+    /// Finish every tap's file and move it into place. With per-file options each intermediate
+    /// gets its second pass first; the files are renamed only once all of them are written, so a
+    /// cancel or failure in the middle leaves none of them behind.
+    fn finish_files(&self, taps: Vec<Tap>) -> Result<Vec<PathBuf>, RenderError> {
+        let outputs = &self.job.outputs;
+        if outputs.post.is_noop() {
+            return taps
+                .into_iter()
+                .map(|tap| tap.output.finish().map_err(RenderError::from))
+                .collect();
+        }
+        let mut staged = Vec::with_capacity(taps.len());
+        for tap in taps {
+            let part = PartFile::new(tap.output.finish_unrenamed()?);
+            staged.push((part, tap.path));
+        }
+        let rate = self.sample_rate.round() as u32;
+        let mut finished = Vec::with_capacity(staged.len());
+        for (part, path) in &staged {
+            self.check_cancelled()?;
+            let file = post::write_final(
+                part.path(),
+                path,
+                outputs.format,
+                rate,
+                &outputs.post,
+                &self.job.cancel,
+            )
+            .map_err(|e| {
+                if self.job.is_cancelled() {
+                    RenderError::Cancelled
+                } else {
+                    RenderError::Failed(e)
+                }
+            })?;
+            finished.push((file, path.clone()));
+        }
+        drop(staged);
+        finished
+            .into_iter()
+            .map(|(file, path)| file.rename_to(&path).map_err(RenderError::from))
+            .collect()
     }
 
     /// Write the analysis JSON (as `.part` until complete) and return its path.
@@ -637,9 +701,38 @@ impl<'a> Render<'a> {
         // playhead back before the end tick. Suspended per block, so a loop change sent during
         // the render still lands in the live state.
         let live_loop = state.loop_region.take();
+        // Clip export: only the target instance plays. The flags are swapped and restored within
+        // this lock hold, so the live state never sees them and a mute sent meanwhile lands.
+        let job = self.job;
+        let solo = job.solo_instance.as_ref();
+        if let Some((track_id, instance_id)) = solo {
+            self.saved_mutes.clear();
+            for (&id, track) in state.tracks.iter_mut() {
+                for instance in &mut track.clip_instances {
+                    self.saved_mutes.push(instance.muted);
+                    instance.muted = !(id == *track_id && instance.id == *instance_id);
+                }
+            }
+        }
         self.block_clock.publish_offline_block();
         process_audio(state, frames, self.sample_rate, Instant::now());
+        if solo.is_some() {
+            let mut saved = self.saved_mutes.iter();
+            for track in state.tracks.values_mut() {
+                for instance in &mut track.clip_instances {
+                    if let Some(&muted) = saved.next() {
+                        instance.muted = muted;
+                    }
+                }
+            }
+        }
         state.loop_region = live_loop;
+
+        // Before mixing, a channel buffer holds only what its clips put there: the clip audio
+        // as placed, before devices, fader and pan.
+        for tap in taps.iter_mut().filter(|tap| tap.pre_devices) {
+            copy_channel(state, tap.channel_id, frames, &mut tap.interleaved);
+        }
         mix_and_output(
             state,
             &mut self.hardware_scratch[..frames * 2],
@@ -649,18 +742,8 @@ impl<'a> Render<'a> {
         );
 
         // After mixing, every channel buffer holds that channel's post-fader, post-pan output.
-        for tap in taps.iter_mut() {
-            tap.interleaved.clear();
-            match state.channels.get(&tap.channel_id) {
-                Some(channel) => tap.interleaved.extend(
-                    channel.buffer_left[..frames]
-                        .iter()
-                        .zip(&channel.buffer_right[..frames])
-                        .flat_map(|(&l, &r)| [l, r]),
-                ),
-                // Removed during the render: the rest of its stem is silence.
-                None => tap.interleaved.resize(frames * 2, 0.0),
-            }
+        for tap in taps.iter_mut().filter(|tap| !tap.pre_devices) {
+            copy_channel(state, tap.channel_id, frames, &mut tap.interleaved);
         }
         if let Some(run) = self.analysis.as_mut().filter(|run| !run.done) {
             for (channel_id, buffer) in &mut run.buffers {
@@ -741,6 +824,26 @@ impl<'a> Render<'a> {
     }
 }
 
+/// Copy a channel's first `frames` frames into `interleaved`; silence once the channel is gone
+/// (removed during the render).
+fn copy_channel(
+    state: &EngineState,
+    channel_id: ChannelId,
+    frames: usize,
+    interleaved: &mut Vec<f32>,
+) {
+    interleaved.clear();
+    match state.channels.get(&channel_id) {
+        Some(channel) => interleaved.extend(
+            channel.buffer_left[..frames]
+                .iter()
+                .zip(&channel.buffer_right[..frames])
+                .flat_map(|(&l, &r)| [l, r]),
+        ),
+        None => interleaved.resize(frames * 2, 0.0),
+    }
+}
+
 /// Frames the channel's audio trails the project timeline by: its path latency in the
 /// installed compensation plan.
 fn path_latency(state: &EngineState, channel_id: ChannelId) -> u64 {
@@ -815,11 +918,29 @@ fn find_unready(state: &mut EngineState, job: &RenderJob) -> Result<Option<Strin
         return Err(failure);
     }
 
-    for track in state.tracks.values() {
+    if let Some((track_id, instance_id)) = &job.solo_instance {
+        let exists = state
+            .tracks
+            .get(track_id)
+            .is_some_and(|track| track.clip_instances.iter().any(|i| &i.id == instance_id));
+        if !exists {
+            return Err(format!(
+                "clip instance {} on track {} doesn't exist",
+                instance_id, track_id
+            ));
+        }
+    }
+
+    for (&track_id, track) in &state.tracks {
         for instance in &track.clip_instances {
             let in_range =
                 instance.start_tick < job.end_tick && instance.end_tick() > job.render_start_tick();
-            if instance.muted || !in_range {
+            // With a solo instance only its clip plays (muted or not), so only it must load.
+            let plays = match &job.solo_instance {
+                Some((solo_track, solo_id)) => track_id == *solo_track && instance.id == *solo_id,
+                None => !instance.muted,
+            };
+            if !plays || !in_range {
                 continue;
             }
             let Some(clip) = state.clips.get(&instance.clip_id) else {
@@ -1530,6 +1651,435 @@ mod tests {
         // Bypassed, it doesn't matter.
         state.lock().unwrap().channels.get_mut(&3).unwrap().devices[0].set_enabled(false);
         assert!(render(&state, &job).is_ok());
+    }
+
+    // ---- Clip export (spec 061) -------------------------------------------------------------
+
+    /// Ticks per frame at 120 BPM, 960 PPQ and 48 kHz: 1920 ticks a second.
+    const FRAMES_PER_TICK: usize = 25;
+
+    /// Effect that scales its input: a stand-in for a level-changing device such as distortion.
+    struct Scale(f32);
+
+    impl AudioDevice for Scale {
+        fn process_block(&mut self, inputs: &[f32], outputs: &mut [f32], sample_count: usize) {
+            for (out, inp) in outputs[..sample_count * 2].iter_mut().zip(inputs) {
+                *out = inp * self.0;
+            }
+        }
+        fn set_parameter(&mut self, _: ParamId, _: ParamValue) {}
+        fn get_parameter(&self, _: ParamId) -> Option<ParamValue> {
+            None
+        }
+        fn device_id(&self) -> &str {
+            "test.scale"
+        }
+        fn device_name(&self) -> &str {
+            "Scale"
+        }
+        fn device_category(&self) -> DeviceCategory {
+            DeviceCategory::Effect
+        }
+        fn device_variant(&self) -> DeviceVariant {
+            DeviceVariant::BuiltIn
+        }
+        fn parameters(&self) -> Vec<ParamInfo> {
+            Vec::new()
+        }
+        fn reset(&mut self) {}
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    /// Effect with a long tail (a leaky integrator, like a reverb that never quite stops).
+    struct Ring(f32, f32);
+
+    impl AudioDevice for Ring {
+        fn process_block(&mut self, inputs: &[f32], outputs: &mut [f32], sample_count: usize) {
+            for i in 0..sample_count {
+                self.0 = self.0 * 0.9999 + inputs[i * 2];
+                self.1 = self.1 * 0.9999 + inputs[i * 2 + 1];
+                outputs[i * 2] = self.0 * 0.01;
+                outputs[i * 2 + 1] = self.1 * 0.01;
+            }
+        }
+        fn set_parameter(&mut self, _: ParamId, _: ParamValue) {}
+        fn get_parameter(&self, _: ParamId) -> Option<ParamValue> {
+            None
+        }
+        fn device_id(&self) -> &str {
+            "test.ring"
+        }
+        fn device_name(&self) -> &str {
+            "Ring"
+        }
+        fn device_category(&self) -> DeviceCategory {
+            DeviceCategory::Effect
+        }
+        fn device_variant(&self) -> DeviceVariant {
+            DeviceVariant::BuiltIn
+        }
+        fn parameters(&self) -> Vec<ParamInfo> {
+            Vec::new()
+        }
+        fn reset(&mut self) {
+            self.0 = 0.0;
+            self.1 = 0.0;
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    /// One audio clip instance: id, start tick, length in ticks, amplitude, sine step.
+    type AudioInstance<'s> = (&'s str, Tick, Tick, f32, f32);
+
+    /// Channel 2 (an audio channel to master) with track 1 holding one audio clip per instance.
+    fn audio_project(instances: &[AudioInstance]) -> Mutex<EngineState> {
+        let mut state = EngineState::default();
+        state.device_sample_rate = SR;
+        state.ensure_master_channel(MAX_BLOCK_FRAMES);
+        state.channels.insert(
+            2,
+            Channel::new(2, "Audio".to_string(), MAX_BLOCK_FRAMES, SR),
+        );
+        let mut track = Track::new(1, 2);
+        for &(id, start, length, amplitude, step) in instances {
+            let clip_id = format!("clip_{id}");
+            let mut clip = Clip::new(clip_id.clone(), id.to_string(), ClipType::Audio);
+            let frames = length as usize * FRAMES_PER_TICK;
+            clip.audio_samples = (0..frames)
+                .flat_map(|i| {
+                    let s = amplitude * (i as f32 * step).sin();
+                    [s, s * 0.5]
+                })
+                .collect();
+            clip.audio_channels = 2;
+            clip.audio_sample_rate = SR as u32;
+            clip.recorded_bpm = 120.0;
+            clip.content_length_ticks = length;
+            state.clips.insert(clip_id.clone(), clip);
+            track
+                .clip_instances
+                .push(ClipInstance::new(id.to_string(), clip_id, start, length));
+        }
+        state.tracks.insert(1, track);
+        Mutex::new(state)
+    }
+
+    /// A clip-export job for instance `id` covering `[start, end)`.
+    fn solo_job(dir: &Path, name: &str, id: &str, start: Tick, end: Tick) -> RenderJob {
+        let mut job = master_job(dir, name, start, end, RenderTail::Seconds(0.1));
+        job.solo_instance = Some((1, id.to_string()));
+        job
+    }
+
+    fn mutes(state: &Mutex<EngineState>) -> Vec<(String, bool)> {
+        let state = state.lock().unwrap();
+        let mut out: Vec<(String, bool)> = state.tracks[&1]
+            .clip_instances
+            .iter()
+            .map(|i| (i.id.clone(), i.muted))
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn peak(samples: &[f32]) -> f32 {
+        samples.iter().fold(0.0f32, |p, s| p.max(s.abs()))
+    }
+
+    const A: AudioInstance = ("a", 0, 1920, 0.5, 0.03);
+    const B: AudioInstance = ("b", 960, 3840, 0.25, 0.11);
+
+    #[test]
+    fn solo_instance_renders_only_that_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let both = audio_project(&[A, B]);
+        for (target, start, end) in [(A, 0, 1920), (B, 960, 4800)] {
+            let soloed = read_wav(
+                &render(&both, &solo_job(dir.path(), "solo", target.0, start, end)).unwrap()[0],
+            );
+            let alone = audio_project(&[target]);
+            let expected = read_wav(
+                &render(
+                    &alone,
+                    &master_job(dir.path(), "alone", start, end, RenderTail::Seconds(0.1)),
+                )
+                .unwrap()[0],
+            );
+            assert!(peak(&soloed) > 0.05, "{} is audible", target.0);
+            assert_eq!(soloed.len(), expected.len());
+            assert!(
+                soloed == expected,
+                "{} differs from a project holding only it",
+                target.0
+            );
+            // REQ-003: the instance's range plus the tail.
+            let frames = soloed.len() / 2;
+            let expected_frames = (end - start) as usize * FRAMES_PER_TICK + 4800;
+            assert!(frames.abs_diff(expected_frames) <= 1, "{frames} frames");
+        }
+    }
+
+    #[test]
+    fn solo_instance_plays_a_muted_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = audio_project(&[A, B]);
+        state
+            .lock()
+            .unwrap()
+            .tracks
+            .get_mut(&1)
+            .unwrap()
+            .clip_instances[0]
+            .muted = true;
+        let soloed =
+            read_wav(&render(&state, &solo_job(dir.path(), "solo", "a", 0, 1920)).unwrap()[0]);
+        let alone = read_wav(
+            &render(
+                &audio_project(&[A]),
+                &master_job(dir.path(), "alone", 0, 1920, RenderTail::Seconds(0.1)),
+            )
+            .unwrap()[0],
+        );
+        assert!(soloed == alone, "the muted instance plays as if unmuted");
+    }
+
+    #[test]
+    fn solo_leaves_instance_mutes_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = audio_project(&[A, B]);
+        state
+            .lock()
+            .unwrap()
+            .tracks
+            .get_mut(&1)
+            .unwrap()
+            .clip_instances[0]
+            .muted = true;
+        state.lock().unwrap().set_current_tick(777);
+        let before = mutes(&state);
+        render(&state, &solo_job(dir.path(), "solo", "b", 960, 4800)).unwrap();
+        assert_eq!(mutes(&state), before);
+
+        // REQ-016: a cancelled clip export hands back the same state.
+        let job = solo_job(dir.path(), "cancelled", "b", 960, 4800);
+        state
+            .lock()
+            .unwrap()
+            .channels
+            .get_mut(&2)
+            .unwrap()
+            .devices
+            .push(Box::new(Canceller {
+                cancel: Arc::clone(&job.cancel),
+                blocks: 0,
+                after: 3,
+            }));
+        assert_eq!(render(&state, &job), Err(RenderError::Cancelled));
+        assert_eq!(mutes(&state), before);
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.get_current_tick(), 777, "playhead restored");
+        assert!(!guard.get_is_playing());
+        assert!(!guard.is_rendering());
+        drop(guard);
+        assert!(!dir.path().join("cancelled.wav").exists());
+        assert!(!dir.path().join("cancelled.wav.part").exists());
+    }
+
+    #[test]
+    fn solo_of_a_missing_instance_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = audio_project(&[A]);
+        let error = render(&state, &solo_job(dir.path(), "solo", "nope", 0, 1920)).unwrap_err();
+        assert!(error.to_string().contains("doesn't exist"), "{error}");
+        assert!(!state.lock().unwrap().is_rendering());
+        assert!(!dir.path().join("solo.wav").exists());
+    }
+
+    #[test]
+    fn pre_stem_is_the_clip_without_devices() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = audio_project(&[A, B]);
+        {
+            let mut state = state.lock().unwrap();
+            state.tracks.get_mut(&1).unwrap().clip_instances[0].gain_offset = -6.0206;
+            state
+                .channels
+                .get_mut(&2)
+                .unwrap()
+                .devices
+                .push(Box::new(Scale(0.25)));
+        }
+        let mut job = RenderJob::new("clip", 0, 1920);
+        job.solo_instance = Some((1, "a".to_string()));
+        job.outputs.pre_stems.push((2, dir.path().join("clip.wav")));
+        let samples = read_wav(&render(&state, &job).unwrap()[0]);
+        // The range stops on the frame before the end tick would fire.
+        assert!((samples.len() / 2).abs_diff(1920 * FRAMES_PER_TICK) <= 1);
+        // The source at half gain, untouched by the device; B is silent.
+        for (i, pair) in samples.chunks_exact(2).enumerate() {
+            let source = 0.5 * (i as f32 * 0.03).sin();
+            assert!(
+                (pair[0] - source * 0.5).abs() < 1e-4,
+                "left {i}: {}",
+                pair[0]
+            );
+            assert!(
+                (pair[1] - source * 0.25).abs() < 1e-4,
+                "right {i}: {}",
+                pair[1]
+            );
+        }
+    }
+
+    #[test]
+    fn track_stem_of_a_solo_matches_a_single_clip_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let with_device = |instances: &[AudioInstance]| {
+            let state = audio_project(instances);
+            state
+                .lock()
+                .unwrap()
+                .channels
+                .get_mut(&2)
+                .unwrap()
+                .devices
+                .push(Box::new(Scale(0.25)));
+            state
+        };
+        let stem = |state: &Mutex<EngineState>, name: &str, solo: bool| {
+            let mut job = RenderJob::new(name, 960, 4800);
+            job.tail = RenderTail::Seconds(0.1);
+            if solo {
+                job.solo_instance = Some((1, "b".to_string()));
+            }
+            job.outputs
+                .stems
+                .push((2, dir.path().join(format!("{name}.wav"))));
+            read_wav(&render(state, &job).unwrap()[0])
+        };
+        let soloed = stem(&with_device(&[A, B]), "solo", true);
+        let alone = stem(&with_device(&[B]), "alone", false);
+        assert!(peak(&soloed) > 0.01);
+        assert!(
+            soloed == alone,
+            "the track stem of a solo is the clip through the channel alone"
+        );
+    }
+
+    #[test]
+    fn clip_after_a_loud_clip_starts_silent() {
+        let dir = tempfile::tempdir().unwrap();
+        // A loud clip, then a silent one right after it, through a long-ringing device.
+        let quiet: AudioInstance = ("q", 1920, 1920, 0.0, 0.1);
+        let state = audio_project(&[A, quiet]);
+        state
+            .lock()
+            .unwrap()
+            .channels
+            .get_mut(&2)
+            .unwrap()
+            .devices
+            .push(Box::new(Ring(0.0, 0.0)));
+        // Live playback through the loud clip leaves the device ringing.
+        {
+            let (status_tx, _status_rx) = crossbeam::channel::unbounded();
+            let mut state = state.lock().unwrap();
+            state.set_current_tick(0);
+            state.set_is_playing(true);
+            let mut out = vec![0.0; 1024];
+            for _ in 0..80 {
+                for channel in state.channels.values_mut() {
+                    channel.clear_buffers();
+                }
+                process_audio(&mut state, 512, SR, Instant::now());
+                mix_and_output(&mut state, &mut out, 2, 512, &status_tx);
+            }
+            assert!(peak(&out) > 0.01, "the device rings");
+            state.set_is_playing(false);
+        }
+        let samples =
+            read_wav(&render(&state, &solo_job(dir.path(), "q", "q", 1920, 3840)).unwrap()[0]);
+        assert!(
+            samples.iter().all(|&s| s == 0.0),
+            "the earlier clip's tail leaked in"
+        );
+    }
+
+    #[test]
+    fn solo_until_silent_runs_past_the_clip() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = audio_project(&[A]);
+        state
+            .lock()
+            .unwrap()
+            .channels
+            .get_mut(&2)
+            .unwrap()
+            .devices
+            .push(Box::new(Ring(0.0, 0.0)));
+        let mut job = solo_job(dir.path(), "ring", "a", 0, 1920);
+        job.tail = RenderTail::UntilSilent { max_seconds: 30.0 };
+        let samples = read_wav(&render(&state, &job).unwrap()[0]);
+        let frames = samples.len() / 2;
+        let clip_frames = 1920 * FRAMES_PER_TICK;
+        let hold = (SILENCE_HOLD.as_secs_f32() * SR) as usize;
+        assert!(
+            frames > clip_frames + hold,
+            "{frames} frames: the tail was cut at the clip end"
+        );
+        assert!(frames < clip_frames + 30 * SR as usize, "never went silent");
+    }
+
+    #[test]
+    fn master_export_with_mono_writes_one_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = project(&[(0, 960, 60)], BAR);
+        let stereo = master_job(dir.path(), "stereo", 0, BAR, RenderTail::Seconds(0.25));
+        let stereo_frames = read_wav(&render(&state, &stereo).unwrap()[0]).len() / 2;
+
+        let mut job = master_job(dir.path(), "mono", 0, BAR, RenderTail::Seconds(0.25));
+        job.outputs
+            .stems
+            .push((2, dir.path().join("mono_stem.wav")));
+        job.outputs.post.mono = true;
+        job.outputs.format = crate::audio::render::WavFormat::Int16;
+        let outputs = render(&state, &job).unwrap();
+        assert_eq!(outputs.len(), 2);
+        for path in &outputs {
+            let reader = hound::WavReader::open(path).unwrap();
+            assert_eq!(reader.spec().channels, 1);
+            assert_eq!(reader.spec().bits_per_sample, 16);
+            assert_eq!(reader.duration() as usize, stereo_frames);
+            assert!(!Path::new(&format!("{}.render.part", path.display())).exists());
+        }
+    }
+
+    #[test]
+    fn cancel_with_file_options_leaves_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = project(&[(0, 960, 60)], BAR);
+        let mut job = master_job(dir.path(), "mix", 0, BAR, RenderTail::Seconds(0.0));
+        job.outputs.post.normalize_db = Some(-1.0);
+        // Cancel arrives near the end of the range; neither the intermediate nor a final file stays.
+        state
+            .lock()
+            .unwrap()
+            .channels
+            .get_mut(&2)
+            .unwrap()
+            .devices
+            .push(Box::new(Canceller {
+                cancel: Arc::clone(&job.cancel),
+                blocks: 0,
+                after: BAR as usize * FRAMES_PER_TICK / DEFAULT_BLOCK_FRAMES,
+            }));
+        assert_eq!(render(&state, &job), Err(RenderError::Cancelled));
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert!(left.is_empty(), "files left behind: {left:?}");
     }
 
     #[test]

@@ -110,6 +110,34 @@ scroll or size changes (one Control, not per clip). A looped reference instance 
 pass only. The picker is an `OptionButton` in the toolbar; the choice is a `Track` reference
 held by `ClipEditor`, cleared on `Project.track_removed` and when another project loads.
 
+**Track mode (REQ-016).** Added after the live check. The track list lists audio tracks
+(`Track.is_clip_editor_track`). `ClipEditor` shows the view of the focus track
+(`_sync_track_mode_view` on `MidiEditor.focus_track_changed`): the note editor for an instrument
+track, the audio view for an audio track. `MidiEditor` stays bound in track mode while the audio
+view is shown, only suspended and hidden, and binds no note editor to an audio track, so switching
+back costs nothing. The view gets a track mode (`AudioClipView.bind_track`) on the song axis; its
+waveforms come from a `ReferenceAudioLayer` inside the view (`%TrackLayer`), so the layout,
+pooling and culling are the reference layer's, with three switches: full opacity and stereo
+lanes, every loop pass (`layout(..., repeats = true)`), and `viewport_space`. In viewport space
+the layer does not scroll; on each scroll it places only the views near the screen in view
+coordinates, clipped to the view, like the clip-mode waveform. That costs a few property sets per
+scroll but no layout, and it is needed because the audio view zooms to samples, where a view's
+position and width in content pixels (tens of millions) lose whole pixels in a float. Fades,
+split and the menu act on the instance under the pointer or the playhead
+(`fade_hit`, `ClipSplitActions.targets`, `AudioClipView.instance_at`). Entering track mode from
+an audio clip keeps the zoom and moves the scroll by the instance's content origin, so the clip
+stays put on screen. The value and automation panes stay hidden: showing the focus track's
+automation would need the automation pane to bind without `MidiEditor` as its axis source (it
+reads the note area's scroll, width and key column today) and a lane layout under a view that has
+no vertical scroll; left for later.
+
+**Axis under the ruler.** The ruler and clip strip sit right of the header with the mode toggle
+(`MainHeader`, at least 100 px). The note editor has its key column below that header; the audio
+view sits in `%AudioPane` with `%AudioGutter`, a Panel styled like the header that
+`ClipEditor._sync_audio_gutter` keeps as wide as `MainHeader`. The view's x 0 is then the ruler's
+left edge and the ruler offset is 0 (before, the view spanned the whole width and the first
+~100 px of the ruler and the strip were hidden behind the header).
+
 ## Thread and ownership
 
 No engine change. Everything is on the Godot main thread. `WaveformView` loads peak data and
@@ -141,6 +169,7 @@ raw sample windows asynchronously through existing code.
 | `Godot/tests/test_audio_clip_view.gd` (new) | Shallow: view shown for audio and hidden for MIDI, note controls hidden, model changes reach the view, seek, split keeps the binding, fade drag commits one undo step, menu request, loading and missing states. |
 | `Godot/tests/test_reference_audio.gd` (new) | `ReferenceAudioLayer.layout` in clip and track mode, follows a moved instance, cleared on track removal, picker contents, clicks still reach the note editor. |
 | `Godot/tests/test_clip_editor_performance.gd` | A case with a 200-clip reference track inside the existing budget. |
+| Track mode (REQ-016) | `Track.is_clip_editor_track`; `ClipEditorTrackList` lists audio tracks; `MidiEditor._sync_track_views` binds no note editor to an audio track; `ReferenceAudioLayer`: `use_in_audio_view()`, `loop_repeats`, `viewport_space`, `laid_out`, `frames_per_tick` in `layout`; `AudioClipView`: `bind_track`, `%TrackLayer`, per-instance fades, `instance_at`, `scroll_to_song_tick`; `AudioClipOverlay`: instance edges and states; `ClipEditor`: `_sync_track_mode_view`, `_show_track_audio_view`, `audio_split_targets`, `audio_clip_for_clip_mode`, track-mode menu; `ClipEditor.tscn`: `%AudioPane` with `%AudioGutter`. Tests in `test_audio_clip_view`, `test_reference_audio`, `test_clip_editor_track_list`. |
 | `CHANGELOG.md` | Added: audio clips open in the clip editor; Reference audio behind notes. Changed: selecting an audio clip no longer shows an empty piano roll. |
 | `docs/subsystems/godot-architecture.md` | Clip Editor section: the audio view, `MidiEditor.suspended`, the reference layer and its no-work-on-scroll rule. |
 | `CONTEXT.md` | Glossary: **Clip editor**, **Note editor**, **Audio view**, **Clip strip**, **Reference audio**. |

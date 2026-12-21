@@ -35,8 +35,9 @@ func _ready() -> void:
 	clear()
 
 
-## Lists every instrument track of `p` (and group track that holds MIDI clips or note/instrument
-## devices, see Track.is_note_editor_track), in visual order, and follows the project's changes.
+## Lists every instrument and audio track of `p` (and group track that holds MIDI clips or
+## note/instrument devices, see Track.is_clip_editor_track), in visual order, and follows the
+## project's changes.
 func set_project(p: Project) -> void:
 	if project == p:
 		return
@@ -178,7 +179,7 @@ func _rebuild() -> void:
 		for t in project.get_visual_track_list():
 			if t.is_group():
 				_watch_group(t)
-			if t.is_note_editor_track() and _is_listed(t):
+			if t.is_clip_editor_track() and _is_listed(t):
 				tracks.append(t)
 				t.order_changed.connect(_on_track_order_changed)
 	selected_track = kept if tracks.has(kept) else null

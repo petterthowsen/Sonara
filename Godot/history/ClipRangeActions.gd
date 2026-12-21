@@ -53,13 +53,32 @@ static func clear(track: Track, start: int, end: int, clip_id: String = "") -> A
 			var tail := piece(inst, end, e)
 			_apply(cmds, ClipInstanceCreateCommand.new(track, inst.clip, tail.start_ticks, tail.duration_ticks, null, false, tail))
 		if s < start:
-			_apply(cmds, ClipInstanceTransformCommand.new(
-				"Trim Clip", inst,
-				s, inst.duration_ticks, inst.clip_offset,
-				s, start - s, inst.clip_offset
-			))
+			cmds.append_array(trim_end(inst, start, "Trim Clip"))
 		else:
 			_apply(cmds, ClipInstanceDeleteCommand.new(track, inst))
+	return cmds
+
+
+## Shorten `inst` so it ends at `new_end` (timeline ticks), leaving no fade-out on the cut edge.
+## Applies the commands and returns them (not recorded): first the fades (only when they change),
+## then the transform, so an undo restores the length before the fades and `set_fades` does not
+## clamp the restored values against the short length.
+static func trim_end(inst: ClipInstance, new_end: int, label: String) -> Array[Command]:
+	var cmds: Array[Command] = []
+	if inst == null:
+		return cmds
+	var new_duration := new_end - inst.start_ticks
+	if new_duration <= 0 or new_duration >= inst.duration_ticks:
+		return cmds
+	var old_fades := inst.get_fades()
+	var new_fades := [mini(inst.fade_in_ticks, new_duration), 0]
+	if new_fades != old_fades:
+		_apply(cmds, PropertyCommand.new(label, inst, "set_fades", old_fades, new_fades).set_unpack_array())
+	_apply(cmds, ClipInstanceTransformCommand.new(
+		label, inst,
+		inst.start_ticks, inst.duration_ticks, inst.clip_offset,
+		inst.start_ticks, new_duration, inst.clip_offset
+	))
 	return cmds
 
 

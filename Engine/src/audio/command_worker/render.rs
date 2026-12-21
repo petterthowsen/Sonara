@@ -8,7 +8,9 @@ use crate::audio::render::{RenderHandle, RenderJob};
 
 impl CommandWorker {
     /// Start an offline render on its own thread. Only one runs at a time; another job fails
-    /// at once.
+    /// at once. A job whose outcome has been reported counts as finished even while its thread
+    /// is still exiting, so a start sent in reply to `/render/done` (a clip export batch, spec
+    /// 061) is accepted.
     pub(super) fn start_render(&mut self, job: RenderJob) {
         if let Some(running) = self.render.as_ref().filter(|r| !r.is_finished()) {
             self.send_status(EngineStatus::RenderFailed {

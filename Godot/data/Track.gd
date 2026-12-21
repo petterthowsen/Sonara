@@ -511,6 +511,13 @@ func is_note_editor_track() -> bool:
 	return false
 
 
+## True when the clip editor's track mode lists this track: a note editor track
+## (is_note_editor_track), or an audio track, which track mode shows in the audio view (spec 062
+## REQ-016).
+func is_clip_editor_track() -> bool:
+	return type == TrackType.AUDIO or is_note_editor_track()
+
+
 ## True when audio clips may be placed on this track. Groups play their MIDI into their own
 ## chain, so audio clips are refused there (spec 049).
 func accepts_audio_clips() -> bool:

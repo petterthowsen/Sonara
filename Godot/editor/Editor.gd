@@ -791,10 +791,17 @@ func is_rendering() -> bool:
 
 
 ## Opens the export audio dialog for the open project.
-func show_export_audio_dialog() -> void:
+## Open the export dialog. With `clip_instances` (Export clips… in the clip menu, spec 061) it opens
+## in clip mode for them; otherwise in mix mode, with the arranger's selected clips available as
+## the Selected clips source.
+func show_export_audio_dialog(clip_instances: Array[ClipInstance] = []) -> void:
 	if project == null:
 		return
-	export_audio_dialog.open_for(project, render_service, get_time_range())
+	var clip_mode := not clip_instances.is_empty()
+	var clips: Array = clip_instances
+	if not clip_mode and arranger and arranger.timeline:
+		clips = arranger.timeline.get_selected_clip_instances()
+	export_audio_dialog.open_for(project, render_service, get_time_range(), clips, clip_mode)
 
 
 ## The engine silences live output and ignores the transport during a render, so grey the controls.

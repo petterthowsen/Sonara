@@ -26,6 +26,30 @@ static func frames_per_tick(clip: Clip, start_tick: int, tempo_map: TempoMap, fa
 	return source_rate * 60.0 / (maxf(1.0, bpm) * float(maxi(1, ppq)))
 
 
+## The waveform mapping of an audio instance at `pixels_per_beat` (spec 062), with the arranger's
+## formula (`TimelineClip._update_waveform`): `frames_per_tick` from `frames_per_tick()` at the
+## instance start, `frames_per_pixel = ppq / pixels_per_beat × frames_per_tick` and
+## `start_frame = clip_offset × frames_per_tick` (the source frame, before any reverse mirror, at
+## the instance's first content tick; content tick `t` is frame `t × frames_per_tick`). Tempo,
+## tempo map and ppq come from `project` (120 BPM at 960 PPQ without one). Empty when the clip has
+## no ready peak data.
+static func waveform_params(inst: ClipInstance, project: Project, pixels_per_beat: float) -> Dictionary:
+	if inst == null or inst.clip == null or inst.clip.type != Clip.ClipType.AUDIO:
+		return {}
+	var data: WaveformData = inst.clip.audio_source.data if inst.clip.audio_source else null
+	if data == null or not data.is_ready() or data.source_sample_rate <= 0 or pixels_per_beat <= 0.0:
+		return {}
+	var tempo_map: TempoMap = project.tempo_map if project else null
+	var tempo: float = project.tempo if project else 120.0
+	var ppq: int = project.ppq if project else 960
+	var fpt := frames_per_tick(inst.clip, inst.start_ticks, tempo_map, tempo, ppq, float(data.source_sample_rate))
+	return {
+		"frames_per_tick": fpt,
+		"frames_per_pixel": float(ppq) / pixels_per_beat * fpt,
+		"start_frame": float(inst.clip_offset) * fpt,
+	}
+
+
 ## Every instance of `clip` in `project`, across all tracks.
 static func instances_of(project: Project, clip: Clip) -> Array[ClipInstance]:
 	var out: Array[ClipInstance] = []

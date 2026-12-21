@@ -187,6 +187,8 @@ var grid_helper: GridHelper:
 			note_lanes.grid_helper = gh
 			grid_renderer.set_grid_helper(gh)
 			context_layer.grid_helper = gh
+			if reference_layer:
+				reference_layer.set("grid_helper", gh)
 			
 			# Update all note editors
 			for editor in note_editors:
@@ -437,7 +439,59 @@ func _ready():
 	visibility_changed.connect(_on_visibility_changed)
 	_apply_view_mode()
 
+## The reference audio layer (spec 062), behind the context notes in HScroll; null until set.
+var reference_layer: Control = null
+var _reference_band := Vector2(-1.0, -1.0)
+
+
+## Put `layer` (a ReferenceAudioLayer) behind the notes: HScroll child 0, so it scrolls with the
+## notes in content coordinates. It must also sit below the grid lines while the opaque row
+## backgrounds (NoteLanes) stay behind it, so the grid, the context layer and the empty-Drum-View
+## hint draw one z step up (the note editor already does), above the layer in HScroll.
+func set_reference_layer(layer: Control) -> void:
+	reference_layer = layer
+	h_scroll.add_child(layer)
+	h_scroll.move_child(layer, 0)
+	layer.set("grid_helper", grid_helper)
+	grid_renderer.z_index = 1
+	context_layer.z_index = 1
+	if _empty_hint:
+		_empty_hint.z_index = 1
+	_reference_band = Vector2(-1.0, -1.0)
+	_sync_reference_band()
+
+
+## Keep the layer's band on the visible height of the note area. Cheap when nothing moved.
+func _sync_reference_band() -> void:
+	if reference_layer == null:
+		return
+	var band := Vector2(scroll_vertical, size.y)
+	if band != _reference_band:
+		_reference_band = band
+		reference_layer.call("set_band", band.x, band.y)
+
+
+## Set while another view (the clip editor's audio view, spec 062) owns the shared grid helper's
+## zoom and scroll: `_process` then leaves `pixels_per_beat` and `scroll_position` alone. On
+## resume the targets take the grid helper's values, so the note editor carries on from there.
+var suspended: bool = false:
+	set(v):
+		if suspended == v:
+			return
+		suspended = v
+		if suspended:
+			_zoom_anchor_active = false
+			is_panning = false
+		elif grid_helper:
+			target_pixels_per_beat = grid_helper.pixels_per_beat
+			target_scroll_horizontal = maxf(0.0, grid_helper.scroll_position)
+			queue_content_width_update()
+			_set_h_scroll(target_scroll_horizontal, true)
+
+
 func _process(delta: float):
+	if suspended:
+		return
 	# The vertical extent is fixed by the rows, so the target never needs to go past it.
 	# (Horizontal content grows while scrolling, so that target is clamped at input instead.)
 	target_scroll_vertical = clampf(target_scroll_vertical, 0.0, _max_scroll_v())
@@ -468,6 +522,7 @@ func _process(delta: float):
 
 	# The context layer draws only what is on screen; tell it what that is.
 	context_layer.view_rect = Rect2(h_scroll.scroll_horizontal, scroll_vertical, h_scroll.size.x, size.y)
+	_sync_reference_band()
 
 	# Update playhead position based on scroll/zoom
 	_update_playhead_position()
@@ -646,12 +701,15 @@ func set_track_views(tracks: Array[Track], edited_clips: Array[ClipInstance]) ->
 
 
 ## Track mode: bind the note editor to focus_track if it is shown, else hide it, and hand
-## the layer the tracks. Cheap when nothing changed.
+## the layer the tracks. Cheap when nothing changed. An audio focus track gets no note editor
+## (the clip editor shows it in its audio view, spec 062 REQ-016).
 func _sync_track_views() -> void:
 	if not track_mode or note_editors.is_empty():
 		return
 	var editor := note_editors[0]
 	var wanted: Track = focus_track if _view_tracks.has(focus_track) else null
+	if wanted != null and not wanted.is_note_editor_track():
+		wanted = null
 	if wanted == null:
 		if _editor_track(editor) != null or editor.visible:
 			_clear_color_bindings_for(editor)
@@ -2293,6 +2351,7 @@ func _update_empty_hint() -> void:
 		_empty_hint.offset_top = 24.0
 		_empty_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
 		_empty_hint.pressed.connect(func(): note_map_editor_requested.emit())
+		_empty_hint.z_index = grid_renderer.z_index  # above the grid lines (see set_reference_layer)
 		note_area.add_child(_empty_hint)
 	_empty_hint.visible = should_show
 

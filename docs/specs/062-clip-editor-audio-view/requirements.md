@@ -122,6 +122,29 @@ by any means (inspector, arranger, undo), the audio view shall update.
 
 - **Acceptance:** UI test: toggling reverse on the instance flips the view's reverse flag.
 
+### REQ-016 — Audio tracks in track mode
+
+WHILE the clip editor is in track mode, its track list shall list the project's audio tracks
+beside the instrument tracks, and WHEN the focus track is an audio track, the clip editor shall
+show the audio view on the track-mode axis (song ticks, the same ruler and clip strip) with every
+audio clip instance of that track at its song position, each with its own waveform, looped
+instances with their repeats as the arranger draws them, and gaps left empty. WHEN the focus
+track is an instrument track, it shall show the note editor as before. In this view a click
+moves the playhead (REQ-006); Split at Playhead splits the focus track's instance the playhead is
+strictly inside as one "Split Clip" step, and does nothing without one; every unlooped instance
+on screen has fade handles (REQ-009); a right click on an instance opens the clip menu for it and
+on empty space does nothing; zoom stops at four pixels per source sample of the track's most
+permissive instance. Entering track mode from an audio clip shall keep that clip in view;
+leaving it shall open an audio clip of the focus track in clip mode. Clip mode is unchanged.
+
+- **Acceptance:** model test: the track-mode layout places several instances at their song ticks
+  and a looped one as one entry per pass. UI test: an audio focus track shows the audio view and
+  an instrument focus track the note editor; split targets only the instance strictly around the
+  playhead; the menu and fades act on the instance under the pointer; toggling track mode from an
+  audio clip keeps it at the same screen x; the view's tick 0 is under the ruler's (no ruler
+  offset). Live: switch focus between an audio and an instrument track; split, fade and the
+  menu on a track with several clips.
+
 ### Reference audio behind notes
 
 ### REQ-012 — Reference audio picker
@@ -168,8 +191,8 @@ reference track holding 200 clips, scrolling and zooming stay as smooth as witho
 
 ## Out of scope
 
-- Audio tracks in the clip editor's track mode (several tracks at once); the audio view is clip
-  mode only.
+- Several audio tracks at once in the audio view (track mode shows the focus track only), and
+  automation lanes under the audio view (see design.md, "Track mode").
 - A range selection inside the waveform with delete / silence / crop.
 - Clip gain envelopes, and dragging gain in the view (the inspector has gain).
 - Moving the slice dialog (spec 060) into the audio view, and editing slice markers by hand.
@@ -180,4 +203,5 @@ reference track holding 200 clips, scrolling and zooming stay as smooth as witho
 ## Open questions
 
 None. Resolved 2026-12-21: the reference audio choice is not saved with the project; a shared
-clip aligns to the bound instance (REQ-012).
+clip aligns to the bound instance (REQ-012). Added 2026-12-21 after the live check: audio tracks
+in track mode (REQ-016), moved out of "Out of scope".

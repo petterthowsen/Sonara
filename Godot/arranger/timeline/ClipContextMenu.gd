@@ -12,6 +12,8 @@ static var logger := Log.make("ClipContextMenu")
 @onready var loop_toggle: Button = $VBoxContainer/Header/LoopToggle
 @onready var reverse_checkbox: CheckButton = $VBoxContainer/ReverseCheckbox
 @onready var normalize: Button = %Normalize
+@onready var slice: Button = %Slice
+@onready var export_clips: Button = %ExportClips
 @onready var cut: Button = $VBoxContainer/CutCopy/Cut
 @onready var copy: Button = $VBoxContainer/CutCopy/Copy
 @onready var split: Button = $VBoxContainer/Split
@@ -34,6 +36,10 @@ signal cut_requested(instances: Array[ClipInstance])
 signal copy_requested(instances: Array[ClipInstance])
 signal split_requested(instances: Array[ClipInstance])
 signal merge_requested(instances: Array[ClipInstance])
+## Export clips… was chosen for these instances (spec 061).
+signal export_requested(instances: Array[ClipInstance])
+## Slice… was chosen for these (audio) instances (spec 060).
+signal slice_requested(instances: Array[ClipInstance])
 
 
 ## Transpose step of the two octave entries.
@@ -53,6 +59,10 @@ func _ready() -> void:
 		mute_toggle.toggled.connect(_on_mute_toggled)
 	if is_instance_valid(normalize):
 		normalize.pressed.connect(_on_normalize_pressed)
+	if is_instance_valid(slice):
+		slice.pressed.connect(_on_slice_pressed)
+	if is_instance_valid(export_clips):
+		export_clips.pressed.connect(_on_export_clips_pressed)
 	if is_instance_valid(split):
 		split.pressed.connect(_on_split_pressed)
 	if is_instance_valid(merge):
@@ -193,6 +203,18 @@ func bind_to_instances(instances: Array[ClipInstance]) -> void:
 			any_peak = any_peak or not is_nan(inst.normalize_gain_db())
 		normalize.disabled = not any_peak
 
+	# Slice reads the waveform data: audio-only selections, enabled once one unlooped instance
+	# has it loaded (spec 060).
+	if slice:
+		slice.visible = _all_audio()
+		var any_sliceable := false
+		for inst in selected_instances:
+			any_sliceable = any_sliceable or ClipSliceActions.can_slice(inst)
+		slice.disabled = not any_sliceable
+
+	if export_clips:
+		export_clips.disabled = selected_instances.is_empty()
+
 	# Enable/disable Make Unique: enable if ANY selected instance shares its clip
 	var can_make_unique = false
 	if Sonara and Sonara.editor and Sonara.editor.project:
@@ -285,6 +307,22 @@ func normalize_selected() -> void:
 			continue
 		cmds.append(PropertyCommand.new("Normalize Clip", inst, "set_gain_offset", inst.gain_offset, db))
 	HistoryUtil.execute_many("Normalize Clips", cmds)
+
+
+## Request the slice dialog for the bound instances.
+func _on_slice_pressed() -> void:
+	if selected_instances.is_empty():
+		return
+	slice_requested.emit(selected_instances.duplicate())
+	ContextMenuPopup.close(self)
+
+
+## Request the export dialog in clip mode for the bound instances (audio, MIDI or mixed).
+func _on_export_clips_pressed() -> void:
+	if selected_instances.is_empty():
+		return
+	export_requested.emit(selected_instances.duplicate())
+	ContextMenuPopup.close(self)
 
 
 ## Request Cut for the bound instances.

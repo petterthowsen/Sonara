@@ -18,6 +18,9 @@
 #                                         e.g. "clip_selection": hidden while it is not met
 #   priority    int                       sort order in the help bar
 #   allow_echo  bool, default false       fire on key repeat (nudge actions)
+#   yields      bool, default false       while the user hasn't bound this action, a default chord that
+#                                         the user bound to an overlapping action is left out (an action
+#                                         added in a later release must not take a key already in use)
 #   double_tap_of  String                 parent action id. No keys of its own: it follows the
 #                                         parent's binding and fires on a quick second press
 class_name HotkeyActions
@@ -95,6 +98,9 @@ const ACTIONS := [
 	{ "id": "arranger_range_start_right", "label": "Shrink selection range start", "group": "Arranger", "context": "arranger",
 		"requires": "arranger_range",
 		"defaults": ["Ctrl+Shift+Right"], "allow_echo": true, "description": "Moves the range start later by the snap interval." },
+	{ "id": "arranger_split_at_playhead", "label": "Split at playhead", "group": "Arranger", "context": "arranger",
+		"defaults": ["S"], "yields": true,
+		"description": "Splits the selected clips under the playhead, or the clips under it on the selected tracks." },
 
 	# --- Clip Editor ---
 	{ "id": "notes_nudge_left", "label": "Nudge notes left", "group": "Clip Editor", "context": "clip_editor",
@@ -193,6 +199,9 @@ const ACTIONS := [
 		"defaults": [], "description": "Move out-of-scale selected notes to the nearest in-scale pitch (ties go down). Keyswitches stay." },
 	{ "id": "toggle_note_value_lanes", "label": "Toggle note value lanes", "group": "Clip Editor", "context": "clip_editor",
 		"defaults": [] },
+	{ "id": "clip_editor_split_at_playhead", "label": "Split audio clip at playhead", "group": "Clip Editor", "context": "clip_editor",
+		"defaults": ["S"], "yields": true,
+		"description": "In the clip editor's audio view: split the audio clip at the playhead. The editor stays on the left piece." },
 
 	# --- Arranger tracklist (track headers) ---
 	{ "id": "tracklist_select_prev", "label": "Select track above", "group": "Tracklist", "context": "tracklist",

@@ -9,7 +9,7 @@ build or several test runs in parallel.
 
 ## Phase 1 — Split logic
 
-- [ ] **T-001** [REQ-010] Add `ClipRangeActions.trim_end(inst, new_end, label)`: a `set_fades`
+- [x?] **T-001** [REQ-010] Add `ClipRangeActions.trim_end(inst, new_end, label)`: a `set_fades`
   `PropertyCommand` to `[min(fade_in, new_duration), 0]` when the fades change, then the
   `ClipInstanceTransformCommand`; commands are applied as built and returned. Use it in
   `ClipRangeActions.clear()` for the "Trim Clip" branch.
@@ -18,7 +18,7 @@ build or several test runs in parallel.
   - _Verify_: `Godot/tests/run_all.sh range clip_edge clip_fades` passes (existing suites)
   - _Depends on_: —
 
-- [ ] **T-002** [REQ-001, REQ-002, REQ-003, REQ-004, REQ-010] Create `ClipSplitActions` with
+- [x?] **T-002** [REQ-001, REQ-002, REQ-003, REQ-004, REQ-010] Create `ClipSplitActions` with
   `targets()` and `split()` as in the design; move the body of
   `Timeline._on_clip_split_requested` into `split()` (looped-tail `wrap_content_tick` included)
   and shorten heads with `trim_end`. `Timeline._on_clip_split_requested` calls it and records
@@ -28,7 +28,7 @@ build or several test runs in parallel.
   - _Verify_: `Godot/tests/run_all.sh clip_` passes
   - _Depends on_: T-001
 
-- [ ] **T-003** [REQ-001–005, REQ-010] Write `test_clip_split.gd` with the cases named in the
+- [x?] **T-003** [REQ-001–005, REQ-010] Write `test_clip_split.gd` with the cases named in the
   design's test plan, on models only (tracks and instances, no Timeline), driving
   `ClipSplitActions` and `ClipRangeActions`.
   - _Files_: `Godot/tests/test_clip_split.gd` (new)
@@ -38,7 +38,7 @@ build or several test runs in parallel.
 
 ## Phase 2 — Hotkey and click
 
-- [ ] **T-004** [REQ-005, REQ-006] Register `arranger_split_at_playhead` (default `S`) in
+- [x?] **T-004** [REQ-005, REQ-006] Register `arranger_split_at_playhead` (default `S`) in
   `HotkeyActions.gd`; add `Timeline.split_at_playhead()` (targets at
   `Sonara.editor.playhead_ticks`, one "Split Clip" step, select all pieces, no step when nothing
   is split); dispatch it in `Arranger._unhandled_input`. Check how the registry treats a default
@@ -50,7 +50,7 @@ build or several test runs in parallel.
   - _Verify_: `Godot/tests/run_all.sh hotkeys clip_split` passes
   - _Depends on_: T-002
 
-- [ ] **T-005** [REQ-012] In `Timeline`, connect each clip UI's `exclusive_click_requested`
+- [x?] **T-005** [REQ-012] In `Timeline`, connect each clip UI's `exclusive_click_requested`
   (where `open_in_editor_requested` is connected, and disconnect likewise) to a handler that,
   when `Sonara.editor.is_playing` is false, calls `Sonara.editor.set_playhead()` with the
   grid-snapped tick under the mouse.
@@ -63,7 +63,7 @@ build or several test runs in parallel.
 
 ## Phase 3 — Inspector fades
 
-- [ ] **T-006** [REQ-007, REQ-008] Extend `FadeLabel` with `length_text`, `parse_seconds`,
+- [x?] **T-006** [REQ-007, REQ-008] Extend `FadeLabel` with `length_text`, `parse_seconds`,
   `seconds_of`, `ticks_of`; rebuild `text()` on `length_text`. Add cases to `test_clip_fades.gd`
   (`250 ms`, `1.50 s`, `"100"` → 0.1 s, `"0.5 s"` → 0.5 s, invalid → NAN, round trip at 120 BPM
   and across a tempo change).
@@ -72,7 +72,7 @@ build or several test runs in parallel.
   - _Verify_: `Godot/tests/run_all.sh clip_fades` passes
   - _Depends on_: —
 
-- [ ] **T-007** [REQ-007, REQ-008, REQ-009] Add the "Fade in" and "Fade out" rows to
+- [x?] **T-007** [REQ-007, REQ-008, REQ-009] Add the "Fade in" and "Fade out" rows to
   `AudioClipInspector`: build, refresh (mixed state), `_commit_fade(text, kind)` limited through
   `TimelineClip.dragged_fades`, one undo step for all instances, and watch `fades_changed`.
   - _Files_: `Godot/editor/inspector/AudioClipInspector.gd`,
@@ -83,7 +83,7 @@ build or several test runs in parallel.
 
 ## Phase 4 — Export Cancel
 
-- [ ] **T-008** [REQ-011] Call `service.cancel()` in `ExportAudioDialog._on_cancel_pressed`; add a
+- [x?] **T-008** [REQ-011] Call `service.cancel()` in `ExportAudioDialog._on_cancel_pressed`; add a
   dialog-level case to `test_render_service.gd` asserting `/render/cancel` with the running job
   id.
   - _Files_: `Godot/export/ExportAudioDialog.gd`, `Godot/tests/test_render_service.gd`
@@ -93,7 +93,7 @@ build or several test runs in parallel.
 
 ## Phase 5 — Docs
 
-- [ ] **T-009** [REQ-all] Add the `CHANGELOG.md` lines under `[Unreleased]` (Added: Split at
+- [x?] **T-009** [REQ-all] Add the `CHANGELOG.md` lines under `[Unreleased]` (Added: Split at
   playhead with S, click places the playhead while stopped, inspector fade fields; Fixed: fade
   left on a cut edge, export Cancel) and the one-line note in
   `docs/subsystems/godot-architecture.md`.

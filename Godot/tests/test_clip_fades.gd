@@ -41,6 +41,7 @@ func run_tests() -> void:
 	_test_serialization_and_copy()
 	_test_engine_sync()
 	_test_fade_label()
+	_test_fade_lengths()
 	_test_dragged_fades()
 	await _test_handles()
 
@@ -141,6 +142,49 @@ func _test_fade_label() -> void:
 	_assert(label.text("out", 1.0) == "Fade out 1.00 s", "1.00 s: %s" % label.text("out", 1.0))
 	_assert(label.text("out", 1.25) == "Fade out 1.25 s", "1.25 s: %s" % label.text("out", 1.25))
 	_assert(label.text("in", 12.5) == "Fade in 12.50 s", "12.5 s: %s" % label.text("in", 12.5))
+	# Spec 062: the curve shape shared by the arranger and the audio view.
+	var rising: PackedVector2Array = label.curve_points(10.0, 110.0, true, 0.0, 50.0)
+	_assert(rising.size() == label.CURVE_POINTS + 1, "a curve has CURVE_POINTS segments")
+	_assert(rising[0] == Vector2(10.0, 50.0) and rising[-1].is_equal_approx(Vector2(110.0, 0.0)),
+			"a fade-in rises from silence (bottom) at x0 to full (top) at x1")
+	var falling: PackedVector2Array = label.curve_points(0.0, 100.0, false, 0.0, 50.0)
+	_assert(falling[0] == Vector2(0.0, 0.0) and falling[-1].is_equal_approx(Vector2(100.0, 50.0)),
+			"a fade-out falls from full to silence")
+	_assert(rising[12].y < 25.0, "the quarter sine is above the straight line at the midpoint")
+
+
+## Spec 059: field text, parsing and tick/second conversion for the inspector fade fields.
+func _test_fade_lengths() -> void:
+	var label: GDScript = load("res://arranger/timeline/clip/FadeLabel.gd")
+	_assert(label.length_text(0.25) == "250 ms", "250 ms: %s" % label.length_text(0.25))
+	_assert(label.length_text(1.5) == "1.50 s", "1.50 s: %s" % label.length_text(1.5))
+	_assert(label.length_text(0.9996) == "1.00 s", "rounding up to a second switches to seconds")
+	_assert(is_equal_approx(label.parse_seconds("100"), 0.1), "a bare number is milliseconds")
+	_assert(is_equal_approx(label.parse_seconds("0.5 s"), 0.5), "'0.5 s' is half a second")
+	_assert(is_equal_approx(label.parse_seconds("250ms"), 0.25), "'250ms' is 0.25 s")
+	_assert(is_equal_approx(label.parse_seconds(" 2S "), 2.0), "unit is case-insensitive")
+	_assert(is_equal_approx(label.parse_seconds("0"), 0.0), "zero is valid")
+	for bad in ["", "abc", "-5", "ms", "1.2.3 s"]:
+		_assert(is_nan(label.parse_seconds(bad)), "'%s' is rejected" % bad)
+
+	var project = load("res://data/Project.gd").new()
+	project.tempo = 120.0
+	var inst = _make_instance(CLIP_AUDIO, 7680)
+	inst.start_ticks = 960
+	inst.set_fades(480, 1920)
+	_assert(is_equal_approx(label.seconds_of(inst, "in", project), 0.25), "480 ticks at 120 BPM is 0.25 s")
+	_assert(is_equal_approx(label.seconds_of(inst, "out", project), 1.0), "1920 ticks at 120 BPM is 1 s")
+	_assert(label.ticks_of(inst, "in", 0.25, project) == 480, "0.25 s back to 480 ticks")
+	_assert(label.ticks_of(inst, "out", 1.0, project) == 1920, "1 s back to 1920 ticks")
+
+	# A tempo change at tick 3840 (bar 2) to 60 BPM: the fade-out at the end runs at 60 BPM.
+	project.tempo_map.add_point(0, 120.0)
+	project.tempo_map.add_point(3840, 60.0)
+	var out_s: float = label.seconds_of(inst, "out", project)
+	_assert(is_equal_approx(out_s, 2.0), "the fade-out measured at 60 BPM: %s s" % out_s)
+	_assert(label.ticks_of(inst, "out", out_s, project) == 1920, "round trip across the tempo change")
+	_assert(label.ticks_of(inst, "in", label.seconds_of(inst, "in", project), project) == 480,
+			"fade-in round trip at 120 BPM")
 
 
 func _test_dragged_fades() -> void:

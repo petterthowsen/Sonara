@@ -14,6 +14,7 @@
 [ext_resource type="Texture2D" uid="uid://1sdwj750u4bc" path="res://assets/icons/headphones.svg" id="10_audit"]
 [ext_resource type="PackedScene" uid="uid://cu5kdhb7wxo8" path="res://clip_editor/value_lanes/NoteValuePane.tscn" id="14_wamqs"]
 [ext_resource type="PackedScene" path="res://clip_editor/automation/AutomationPane.tscn" id="automation_pane"]
+[ext_resource type="PackedScene" path="res://clip_editor/audio/AudioClipView.tscn" id="audio_view"]
 [ext_resource type="Texture2D" uid="uid://dycjjtqnsvlib" path="res://assets/icons/chevron-up.svg" id="16_y4ojr"]
 [ext_resource type="Texture2D" uid="uid://iuil1npac1nc" path="res://assets/icons/eye.svg" id="eye_icon"]
 [ext_resource type="Texture2D" uid="uid://dwmdytxnxceax" path="res://assets/icons/layers.svg" id="layers_icon"]
@@ -47,6 +48,11 @@ bg_color = Color(0.14901961, 0.14901961, 0.14901961, 1)
 corner_radius_top_right = 3
 corner_radius_bottom_right = 3
 corner_detail = 5
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_audiogutter"]
+bg_color = Color(0.14901961, 0.14901961, 0.14901961, 1)
+border_width_right = 1
+border_color = Color(0.08235294, 0.08235294, 0.08235294, 1)
 
 [sub_resource type="ImageTexture" id="ImageTexture_splitgrab"]
 
@@ -310,6 +316,25 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("9_ytm0k")
 
+[node name="AudioPane" type="HBoxContainer" parent="HSplit/MainPanel/VBox/EditorSplit"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 0
+
+[node name="AudioGutter" type="Panel" parent="HSplit/MainPanel/VBox/EditorSplit/AudioPane"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(100, 0)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_audiogutter")
+
+[node name="AudioView" parent="HSplit/MainPanel/VBox/EditorSplit/AudioPane" instance=ExtResource("audio_view")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+
 [node name="LanePanes" type="VBoxContainer" parent="HSplit/MainPanel/VBox/EditorSplit"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -492,3 +517,24 @@ tooltip_text = "Strum spread, direction and velocity ramp"
 icon = ExtResource("16_y4ojr")
 icon_alignment = 1
 expand_icon = true
+
+[node name="Separator4" type="VSeparator" parent="BottomPanel/Toolbar"]
+layout_mode = 2
+theme_override_constants/separation = 4
+theme_override_styles/separator = SubResource("StyleBoxLine_wamqs")
+
+[node name="ReferenceGroup" type="HBoxContainer" parent="BottomPanel/Toolbar"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="ReferenceLabel" type="Label" parent="BottomPanel/Toolbar/ReferenceGroup"]
+layout_mode = 2
+text = "Reference"
+
+[node name="ReferenceAudioOption" type="OptionButton" parent="BottomPanel/Toolbar/ReferenceGroup"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+tooltip_text = "Reference audio: draw an audio track's clips dimmed behind the notes, where they play in the song. Not saved with the project."
+clip_text = true
+fit_to_longest_item = false

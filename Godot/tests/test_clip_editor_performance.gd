@@ -26,6 +26,7 @@ func run_tests() -> void:
 	await _test_notes_share_styleboxes()
 	await _test_note_id_index()
 	await _test_value_lane_visible()
+	await _test_reference_track_scroll()
 
 
 func _typed_tracks(items: Array) -> Array:
@@ -206,3 +207,89 @@ func _test_value_lane_visible() -> void:
 	_assert(stems.size() == 12 and ghosts == 9, "a looping instance adds ghost stems for its repeats (%d stems, %d ghosts)" % [stems.size(), ghosts])
 	ctx.clip_editor.queue_free()
 	await process_frame
+
+
+## Spec 062 REQ-015: a reference track of 200 audio clips behind the notes. Scrolling still
+## repositions no notes and lays out no reference clips (the layer scrolls with the notes), and a
+## scroll frame stays close to one without the reference track. Timings are printed.
+func _test_reference_track_scroll() -> void:
+	var ctx := await _setup()
+	var midi: Object = ctx.midi
+	var ce: Object = ctx.clip_editor
+	var project: Object = ctx.project
+	var dir := OS.get_cache_dir().path_join("sonara_test_clip_editor_performance")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("ref.swp")
+	var writer: GDScript = load("res://tests/fixtures/PeakFileWriter.gd")
+	var amps := PackedFloat32Array()
+	amps.resize(1500)
+	amps.fill(0.4)
+	writer.write(path, [writer.blocks_from_amps(amps), writer.blocks_from_amps(amps)], 48000)
+	var data: Object = load("res://support/waveform/WaveformData.gd").new()
+	data.load_file(path)
+	var audio_track: Object = project.create_audio_track("Ref").track
+	var clip: Object = project.create_clip("Hit", 0)  # Clip.ClipType.AUDIO
+	clip.recorded_bpm = 120.0
+	clip.stretch_mode = 1
+	clip.content_length_ticks = 3840
+	clip.audio_source.data = data
+	project.add_clip(clip)
+	for i in 200:
+		audio_track.create_clip_instance(clip, i * 960, 480)
+
+	var baseline := await _scroll_frames_usec(midi, 0)
+	ce._bind_reference_project(project)
+	ce.set_reference_track(audio_track)
+	await process_frame
+	await process_frame
+	var layer: Object = ce.reference_layer
+	_assert(layer.entries.size() == 200, "the reference layer places all 200 clips (%d)" % layer.entries.size())
+	var rebuilds: int = layer.rebuilds
+	var culls: int = layer.culls
+	var shown := 0
+	for v in layer._views:
+		shown += 1 if v.visible else 0
+	_assert(shown < 200, "only the clips near the screen have live views (%d of 200)" % shown)
+	var before := _reposition_calls(midi)
+	var with_ref := await _scroll_frames_usec(midi, 2000)
+	_assert(layer.rebuilds == rebuilds, "scrolling lays out no reference clips (%d layouts)" % (layer.rebuilds - rebuilds))
+	_assert(layer.culls - culls < 40, "the near-screen views are re-picked on a coarse step, not per frame (%d in 40 frames)"
+			% (layer.culls - culls))
+	_assert(_reposition_calls(midi) == before, "scrolling with a reference track repositions no notes")
+	print("[perf] wall time per scroll frame: %.2f ms without reference audio, %.2f ms with a 200-clip reference track"
+			% [baseline / 1000.0, with_ref / 1000.0])
+	_assert(with_ref <= baseline * 2.0 + 2000.0,
+			"a scroll frame with 200 reference clips stays close to one without (%.2f vs %.2f ms)"
+			% [with_ref / 1000.0, baseline / 1000.0])
+	before = _reposition_calls(midi)
+	midi.set_horizontal_zoom(midi.grid_helper.pixels_per_beat * 1.5)
+	await process_frame
+	_assert(layer.rebuilds == rebuilds + 1, "a zoom lays the reference clips out once")
+	ce.queue_free()
+	await process_frame
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(dir)
+
+
+## Mean wall time per frame (microseconds) over 40 scroll steps starting at `from_px`, with the
+## frame-rate cap and the low-processor sleep lifted, so the time is the work done, not pacing.
+func _scroll_frames_usec(midi: Object, from_px: int) -> float:
+	var cap := Engine.max_fps
+	var low := OS.low_processor_usage_mode
+	var sleep := OS.low_processor_usage_mode_sleep_usec
+	Engine.max_fps = 0
+	OS.low_processor_usage_mode = false
+	OS.low_processor_usage_mode_sleep_usec = 0  # headless sleeps this long per frame regardless
+	await process_frame
+	var t0 := Time.get_ticks_usec()
+	for i in 40:
+		var x := from_px + 20 * (i + 1)
+		midi.target_scroll_horizontal = x
+		midi.h_scroll.scroll_horizontal = x
+		midi.grid_helper.scroll_position = midi.h_scroll.scroll_horizontal
+		await process_frame
+	var usec := float(Time.get_ticks_usec() - t0) / 40.0
+	Engine.max_fps = cap
+	OS.low_processor_usage_mode = low
+	OS.low_processor_usage_mode_sleep_usec = sleep
+	return usec

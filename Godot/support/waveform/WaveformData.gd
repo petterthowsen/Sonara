@@ -118,7 +118,11 @@ static func read_file(p: String) -> Dictionary:
 	return parse_bytes(bytes)
 
 
-static func parse_bytes(bytes: PackedByteArray) -> Dictionary:
+## Validate the header and read the level table from `bytes` (at least the header and the
+## table). Returns the header fields plus `level_rows`, `level_blocks`, `total_rows`,
+## `table_end` (byte offset of the first plane) and `plane_bytes` (bytes of one plane), or a
+## Dictionary with an "error" key. Shared with WaveformEnvelope. Thread-safe.
+static func parse_header(bytes: PackedByteArray) -> Dictionary:
 	if bytes.size() < HEADER_SIZE:
 		return {"error": "file too short"}
 	if bytes.slice(0, 8).get_string_from_ascii() != MAGIC:
@@ -148,7 +152,25 @@ static func parse_bytes(bytes: PackedByteArray) -> Dictionary:
 		level_blocks.append(bytes.decode_u64(o))
 		level_rows.append(bytes.decode_u32(o + 8))
 		rows_total += bytes.decode_u32(o + 12)
-	var plane_bytes := rows_total * width * TEXEL_BYTES
+	out.level_rows = level_rows
+	out.level_blocks = level_blocks
+	out.total_rows = rows_total
+	out.table_end = table_end
+	out.plane_bytes = rows_total * width * TEXEL_BYTES
+	return out
+
+
+static func parse_bytes(bytes: PackedByteArray) -> Dictionary:
+	var out := parse_header(bytes)
+	if out.has("error"):
+		return out
+	var num_levels: int = out.levels
+	var width: int = out.tex_width
+	var table_end: int = out.table_end
+	var level_rows: PackedInt32Array = out.level_rows
+	var level_blocks: PackedInt64Array = out.level_blocks
+	var rows_total: int = out.total_rows
+	var plane_bytes: int = out.plane_bytes
 	var channels: int = out.channels
 	if bytes.size() < table_end + plane_bytes * 2 * channels:
 		return {"error": "truncated planes"}

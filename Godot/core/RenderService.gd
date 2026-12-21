@@ -17,9 +17,19 @@ signal job_finished(job_id: String, paths: PackedStringArray)
 ## `error` is "cancelled" when the user cancelled.
 signal job_failed(job_id: String, error: String)
 signal running_changed(running: bool)
+## A batch (`start_batch`, spec 061) is rendering job `index` (0-based) of `count`; `fraction` is
+## the progress of the whole batch.
+signal batch_progress(index: int, count: int, fraction: float)
+## The batch ended. `paths` are the files of every job that completed, in job order; `error` is ""
+## on success and CANCELLED on cancel; `failed_index` is the job that failed or was cancelled (-1
+## when all completed).
+signal batch_finished(paths: PackedStringArray, error: String, failed_index: int)
 
 const CANCELLED := "cancelled"
 const MAX_TAIL_SECONDS := 600.0
+## Normalize target range, in dBFS (spec 061 REQ-010).
+const MIN_NORMALIZE_DB := -24.0
+const MAX_NORMALIZE_DB := 0.0
 ## An analysis job that reports no progress for this long is abandoned (engine not running, or hung).
 const WATCHDOG_SECONDS := 30.0
 
@@ -40,6 +50,12 @@ var _activity := 0
 var _last_settled: Array = []
 var _listening := false
 
+## The running batch: its jobs, the one rendering now, and the files completed so far.
+var _batch_jobs: Array = []
+var _batch_index := -1
+var _batch_paths := PackedStringArray()
+var _batch_cancelled := false
+
 
 func _ready() -> void:
 	_ensure_transport()
@@ -53,13 +69,31 @@ func _ready() -> void:
 ##   tail_seconds (float, default 0), until_silent (bool, default false)
 ##   master_path (String, "" for none), bit_depth (16, 24 or 32; default 24)
 ##   stems: Array of {"channel_id": int, "path": String}
+## Spec 061 (clip export and per-file options):
+##   solo_instance: {"track_id": int, "instance_id": String}: only this clip instance plays
+##   pre_stems: Array of {"channel_id": int, "path": String}: the channel before its devices
+##   normalize_db (float, absent = off), mono (bool), trim_silence (bool): applied to every file
 func start(options: Dictionary) -> String:
 	var error := validate(options)
 	if error == "" and is_running:
 		error = "A render is already running"
 	if error != "":
 		return _reject(error)
+	return _send_start(options)
+
+
+## Send `/render/start` for a validated job and return its id.
+func _send_start(options: Dictionary) -> String:
 	var job_id := _begin_job()
+	transport.send("/render/start", start_args(job_id, options))
+	logger.info("Render started: ", job_id)
+	job_started.emit(job_id)
+	return job_id
+
+
+## The `/render/start` arguments for `options` (see `start`). Option groups are only sent when
+## set, so a job without them still works with an older engine.
+static func start_args(job_id: String, options: Dictionary) -> Array:
 	var args: Array = [
 		job_id,
 		int(options.start_tick),
@@ -74,10 +108,55 @@ func start(options: Dictionary) -> String:
 	for stem in options.get("stems", []):
 		args.append(int(stem.channel_id))
 		args.append(String(stem.path))
-	transport.send("/render/start", args)
-	logger.info("Render started: ", job_id)
-	job_started.emit(job_id)
-	return job_id
+	var solo: Dictionary = options.get("solo_instance", {})
+	if not solo.is_empty():
+		args.append_array(["solo_instance", int(solo.track_id), String(solo.instance_id)])
+	for stem in options.get("pre_stems", []):
+		args.append_array(["pre_stem", int(stem.channel_id), String(stem.path)])
+	if options.has("normalize_db"):
+		args.append_array(["normalize", float(options.normalize_db)])
+	if options.get("mono", false):
+		args.append_array(["mono", 1])
+	if options.get("trim_silence", false):
+		args.append_array(["trim_silence", 1])
+	return args
+
+
+## Render `jobs` (each a `start` options Dictionary) one after another, as one batch: `is_running`
+## stays true until the last ends, `batch_progress` reports the whole batch and `batch_finished`
+## its end. `job_finished` / `job_failed` / `progress_changed` are not emitted for batch jobs.
+## Returns false (and emits `job_failed` with an empty id) when a job is invalid or a render is
+## running; nothing is sent then.
+func start_batch(jobs: Array) -> bool:
+	var error := "Nothing to export" if jobs.is_empty() else ""
+	for i in jobs.size():
+		if error != "":
+			break
+		error = validate(jobs[i])
+		if error != "" and jobs.size() > 1:
+			error = "File %d: %s" % [i + 1, error]
+	if error == "" and is_running:
+		error = "A render is already running"
+	if error != "":
+		_reject(error)
+		return false
+	_batch_jobs = jobs.duplicate()
+	_batch_index = 0
+	_batch_paths = PackedStringArray()
+	_batch_cancelled = false
+	_send_start(_batch_jobs[0])
+	batch_progress.emit(0, _batch_jobs.size(), 0.0)
+	return true
+
+
+## True while a batch runs.
+func is_batch() -> bool:
+	return _batch_index >= 0
+
+
+## Index (0-based) and size of the running batch: [index, count], or [-1, 0].
+func batch_position() -> Array:
+	return [_batch_index, _batch_jobs.size()]
 
 
 ## Start an offline analysis of a range (`/render/analyze`). Returns the job id, or "" when rejected.
@@ -183,20 +262,31 @@ static func validate(options: Dictionary) -> String:
 		return "The range is empty"
 	var master_path := String(options.get("master_path", ""))
 	var stems: Array = options.get("stems", [])
-	if master_path == "" and stems.is_empty():
+	var pre_stems: Array = options.get("pre_stems", [])
+	if master_path == "" and stems.is_empty() and pre_stems.is_empty():
 		return "Nothing to export: pick the master or at least one channel"
 	if not int(options.get("bit_depth", 24)) in [16, 24, 32]:
 		return "Bit depth must be 16, 24 or 32"
-	for stem in stems:
+	for stem in stems + pre_stems:
 		if String(stem.path) == "":
 			return "A stem has no file path"
+	if options.has("normalize_db"):
+		var db := float(options.normalize_db)
+		if is_nan(db) or db < MIN_NORMALIZE_DB or db > MAX_NORMALIZE_DB:
+			return "Normalize target must be between %d and %d dBFS" % [MIN_NORMALIZE_DB, MAX_NORMALIZE_DB]
+	var solo: Dictionary = options.get("solo_instance", {})
+	if not solo.is_empty() and String(solo.get("instance_id", "")) == "":
+		return "The clip to export has no id"
 	return ""
 
 
-## Ask the engine to stop the running render; it answers with `job_failed("cancelled")`.
+## Ask the engine to stop the running render; it answers with `job_failed("cancelled")`. In a
+## batch the rest of the jobs are dropped and `batch_finished` reports CANCELLED with the files
+## completed so far.
 func cancel() -> void:
 	if not is_running:
 		return
+	_batch_cancelled = is_batch()
 	transport.send("/render/cancel", [current_job_id])
 	logger.info("Render cancel requested: ", current_job_id)
 
@@ -215,8 +305,13 @@ func _ensure_transport() -> void:
 func _on_progress(args: Array) -> void:
 	if args.size() < 2 or str(args[0]) != current_job_id or not is_running:
 		return
-	progress = clampf(float(args[1]), 0.0, 1.0)
+	var fraction := clampf(float(args[1]), 0.0, 1.0)
 	_activity += 1
+	if is_batch():
+		progress = (float(_batch_index) + fraction) / float(_batch_jobs.size())
+		batch_progress.emit(_batch_index, _batch_jobs.size(), progress)
+		return
+	progress = fraction
 	progress_changed.emit(current_job_id, progress)
 
 
@@ -227,6 +322,9 @@ func _on_done(args: Array) -> void:
 	var paths := PackedStringArray()
 	for i in range(1, args.size()):
 		paths.append(str(args[i]))
+	if is_batch():
+		_batch_job_done(paths)
+		return
 	progress = 1.0
 	_set_running(false)
 	logger.info("Render finished: ", job_id, " files=", paths.size())
@@ -242,7 +340,11 @@ func _on_failed(args: Array) -> void:
 	# A rejected request is answered with the id we sent, so it matches the current job too.
 	if job_id != current_job_id or not is_running:
 		return
-	_finish_failed(job_id, str(args[1]) if args.size() > 1 else "Render failed")
+	var error := str(args[1]) if args.size() > 1 else "Render failed"
+	if is_batch():
+		_end_batch(error, _batch_index)
+		return
+	_finish_failed(job_id, error)
 
 
 func _finish_failed(job_id: String, error: String) -> void:
@@ -251,6 +353,40 @@ func _finish_failed(job_id: String, error: String) -> void:
 	job_failed.emit(job_id, error)
 	_last_settled = [job_id, error, PackedStringArray()]
 	_settled.emit(job_id, error, PackedStringArray())
+
+
+## A batch job completed: keep its files and start the next one, or end the batch.
+func _batch_job_done(paths: PackedStringArray) -> void:
+	_batch_paths.append_array(paths)
+	var next := _batch_index + 1
+	if _batch_cancelled and next < _batch_jobs.size():
+		# Cancel came too late for this job; the rest are dropped.
+		_end_batch(CANCELLED, next)
+		return
+	if next >= _batch_jobs.size():
+		_end_batch("", -1)
+		return
+	_batch_index = next
+	logger.info("Batch file %d of %d" % [next + 1, _batch_jobs.size()])
+	# The engine accepts a start sent in reply to /render/done (spec 061 T-006).
+	_send_start(_batch_jobs[next])
+	progress = float(next) / float(_batch_jobs.size())
+	batch_progress.emit(next, _batch_jobs.size(), progress)
+
+
+func _end_batch(error: String, failed_index: int) -> void:
+	var paths := _batch_paths
+	_batch_jobs = []
+	_batch_index = -1
+	_batch_paths = PackedStringArray()
+	_batch_cancelled = false
+	progress = 1.0 if error == "" else progress
+	_set_running(false)
+	if error == "":
+		logger.info("Batch finished: files=", paths.size())
+	else:
+		logger.warn("Batch ended at file %d: %s" % [failed_index + 1, error])
+	batch_finished.emit(paths, error, failed_index)
 
 
 func _set_running(value: bool) -> void:

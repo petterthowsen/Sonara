@@ -132,6 +132,10 @@ func _ready():
 		clip_ctx_menu.split_requested.connect(_on_clip_split_requested)
 	if not clip_ctx_menu.merge_requested.is_connected(_on_clip_merge_requested):
 		clip_ctx_menu.merge_requested.connect(_on_clip_merge_requested)
+	if not clip_ctx_menu.slice_requested.is_connected(open_slice_dialog):
+		clip_ctx_menu.slice_requested.connect(open_slice_dialog)
+	if not clip_ctx_menu.export_requested.is_connected(_on_clip_export_requested):
+		clip_ctx_menu.export_requested.connect(_on_clip_export_requested)
 
 	if not clip_ctx_menu.copy_requested.is_connected(_on_clip_copy_requested):
 		clip_ctx_menu.copy_requested.connect(_on_clip_copy_requested)
@@ -909,6 +913,9 @@ func register_clip_ui(clip_ui: TimelineClip) -> void:
 	if not clip_ui.open_in_editor_requested.is_connected(_on_clip_open_in_editor_requested):
 		clip_ui.open_in_editor_requested.connect(_on_clip_open_in_editor_requested)
 
+	if not clip_ui.exclusive_click_requested.is_connected(_on_clip_exclusive_click_requested):
+		clip_ui.exclusive_click_requested.connect(_on_clip_exclusive_click_requested)
+
 
 func unregister_clip_ui(clip_ui: TimelineClip) -> void:
 	if clip_selection_manager:
@@ -922,6 +929,12 @@ func unregister_clip_ui(clip_ui: TimelineClip) -> void:
 
 	if clip_ui.context_menu_requested.is_connected(_on_clip_context_menu_requested):
 		clip_ui.context_menu_requested.disconnect(_on_clip_context_menu_requested)
+
+	if clip_ui.open_in_editor_requested.is_connected(_on_clip_open_in_editor_requested):
+		clip_ui.open_in_editor_requested.disconnect(_on_clip_open_in_editor_requested)
+
+	if clip_ui.exclusive_click_requested.is_connected(_on_clip_exclusive_click_requested):
+		clip_ui.exclusive_click_requested.disconnect(_on_clip_exclusive_click_requested)
 
 
 func notify_clip_instance_removed(instance: ClipInstance) -> void:
@@ -1759,10 +1772,17 @@ func is_local_position_on_clip(local_pos: Vector2) -> bool:
 ## Double-click on a MIDI clip: select only it and open it in the clip editor.
 func _on_clip_open_in_editor_requested(clip_ui: TimelineClip) -> void:
 	var instance := clip_ui.clip_instance if clip_ui else null
-	if not instance or not instance.clip or instance.clip.type != Clip.ClipType.MIDI:
+	if not instance or not instance.clip:
 		return
 	if clip_selection_manager:
 		clip_selection_manager.select_only(instance)
+	if instance.clip.type == Clip.ClipType.AUDIO:
+		# The audio view (spec 062) frames the played part itself; no note-editor focus tick.
+		if Sonara.editor:
+			Sonara.editor.show_clip_editor()
+		return
+	if instance.clip.type != Clip.ClipType.MIDI:
+		return
 	if Sonara.editor:
 		var content_tick := _content_tick_at_mouse(instance)
 		var midi_editor: MidiEditor = Sonara.editor.clip_editor.midi_editor
@@ -1819,26 +1839,79 @@ func open_clip_menu(instances: Array[ClipInstance], split_tick: int, anchor_rect
 
 
 ## Split the clip bound to the context menu at the position that was clicked. One undo step.
+## Export clips… (spec 061): the export dialog in clip mode for the menu's instances.
+func _on_clip_export_requested(instances: Array[ClipInstance]) -> void:
+	if Sonara.editor:
+		Sonara.editor.show_export_audio_dialog(instances)
+
+
 func _on_clip_split_requested(instances: Array[ClipInstance]) -> void:
-	var at: int = clip_ctx_menu.split_tick
-	var cmds: Array[Command] = []
-	for inst in instances:
-		if inst == null or inst.track == null or at <= inst.start_ticks or at >= inst.get_end_ticks():
-			continue
-		var tail := ClipRangeActions.piece(inst, at, inst.get_end_ticks())
-		if inst.loop_enabled:
-			tail.clip_offset = inst.wrap_content_tick(tail.clip_offset)
-		var head_duration: int = at - inst.start_ticks
-		var create := ClipInstanceCreateCommand.new(inst.track, inst.clip, tail.start_ticks, tail.duration_ticks, null, false, tail)
-		var trim := ClipInstanceTransformCommand.new(
-			"Split Clip", inst,
-			inst.start_ticks, inst.duration_ticks, inst.clip_offset,
-			inst.start_ticks, head_duration, inst.clip_offset)
-		create.do()
-		trim.do()
-		cmds.append(create)
-		cmds.append(trim)
+	var result := ClipSplitActions.split(instances, clip_ctx_menu.split_tick)
+	var cmds: Array[Command] = result["cmds"]
 	HistoryUtil.record_many("Split Clip", cmds)
+
+
+## The Slice… dialog (spec 060), created on first use.
+var slice_dialog: SliceDialog = null
+const SLICE_DIALOG_SCENE := "res://arranger/slice/SliceDialog.tscn"
+
+
+## Open the slice dialog for `instances`. Its Apply records the "Slice Clips" step itself; the
+## pieces it makes become the selection.
+func open_slice_dialog(instances: Array[ClipInstance]) -> void:
+	if slice_dialog == null:
+		slice_dialog = (load(SLICE_DIALOG_SCENE) as PackedScene).instantiate()
+		add_child(slice_dialog)
+		slice_dialog.applied.connect(_on_slice_applied)
+	slice_dialog.open_for(instances, project)
+
+
+func _on_slice_applied(pieces: Array[ClipInstance]) -> void:
+	if pieces.is_empty():
+		return
+	if clip_selection_manager:
+		clip_selection_manager.select_instances(pieces)
+		clip_selection_manager.refresh_after_modification()
+	_refresh_tracks_for_instances(pieces)
+
+
+## Split the selected clips under the playhead, or with none of those the clips under it on the
+## selected tracks, at the playhead tick (no snapping). Selects every piece. One undo step; returns
+## false and records nothing when there is nothing to split (spec 059).
+func split_at_playhead() -> bool:
+	if not Sonara.editor:
+		return false
+	var tick: int = Sonara.editor.playhead_ticks
+	var targets := ClipSplitActions.targets(get_selected_clip_instances(), Sonara.editor.selected_tracks, tick)
+	if targets.is_empty():
+		return false
+	var result := ClipSplitActions.split(targets, tick)
+	var cmds: Array[Command] = result["cmds"]
+	var pieces: Array[ClipInstance] = result["pieces"]
+	if cmds.is_empty():
+		return false
+	HistoryUtil.record_many("Split Clip", cmds)
+	if clip_selection_manager:
+		clip_selection_manager.select_instances(pieces)
+		clip_selection_manager.refresh_after_modification()
+	_refresh_tracks_for_instances(pieces)
+	return true
+
+
+## A plain click on a clip (no modifier, no drag) also places the playhead there, snapped to the
+## grid, while the transport is stopped (spec 059).
+func _on_clip_exclusive_click_requested(_clip_ui: TimelineClip) -> void:
+	place_playhead_from_click(get_local_mouse_position().x)
+
+
+## Move the playhead to the grid-snapped tick at Timeline x `local_x`, unless the transport plays.
+## Returns whether it moved.
+func place_playhead_from_click(local_x: float) -> bool:
+	if not Sonara.editor or Sonara.editor.is_playing:
+		return false
+	var tick := maxi(0, pixels_to_ticks(local_x))
+	Sonara.editor.set_playhead(grid_helper.snap_ticks(tick) if grid_helper else tick)
+	return true
 
 
 ## Merge the instances bound to the context menu, per track, and select the results. One undo step.

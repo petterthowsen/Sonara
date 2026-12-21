@@ -1,0 +1,206 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://arranger/slice/SliceDialog.gd" id="1_dialog"]
+[ext_resource type="Script" uid="uid://c1lqtfptl4l53" path="res://components/SegmentedControl.gd" id="2_segmented"]
+[ext_resource type="Script" uid="uid://bvaxpf1lup534" path="res://support/waveform/WaveformView.gd" id="3_waveform"]
+[ext_resource type="Script" path="res://arranger/slice/SliceMarkerOverlay.gd" id="4_markers"]
+
+[node name="SliceDialog" type="ConfirmationDialog"]
+title = "Slice"
+size = Vector2i(600, 420)
+ok_button_text = "Apply"
+script = ExtResource("1_dialog")
+
+[node name="VBox" type="VBoxContainer" parent="."]
+offset_left = 8.0
+offset_top = 8.0
+offset_right = 592.0
+offset_bottom = 371.0
+theme_override_constants/separation = 8
+
+[node name="ModeRow" type="HBoxContainer" parent="VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ModeLabel" type="Label" parent="VBox/ModeRow"]
+layout_mode = 2
+text = "Mode"
+
+[node name="Mode" type="HBoxContainer" parent="VBox/ModeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Strip silence keeps the sounding parts and drops the silence between them. Split at transients cuts where each sound starts and keeps everything."
+script = ExtResource("2_segmented")
+items = PackedStringArray("Strip silence", "Split at transients")
+
+[node name="PreviewPanel" type="Panel" parent="VBox"]
+custom_minimum_size = Vector2(560, 120)
+layout_mode = 2
+clip_contents = true
+
+[node name="Preview" type="Control" parent="VBox/PreviewPanel"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("3_waveform")
+follow_settings = false
+
+[node name="Markers" type="Control" parent="VBox/PreviewPanel"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("4_markers")
+
+[node name="StripSettings" type="GridContainer" parent="VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 8
+columns = 4
+
+[node name="ThresholdLabel" type="Label" parent="VBox/StripSettings"]
+layout_mode = 2
+text = "Threshold"
+
+[node name="Threshold" type="SpinBox" parent="VBox/StripSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Below this level the audio counts as silence"
+min_value = -90.0
+max_value = -6.0
+step = 0.5
+value = -48.0
+suffix = "dB"
+
+[node name="MinSilenceLabel" type="Label" parent="VBox/StripSettings"]
+layout_mode = 2
+text = "Minimum silence"
+
+[node name="MinSilence" type="SpinBox" parent="VBox/StripSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Quieter stretches shorter than this are kept as part of the sound"
+max_value = 5000.0
+value = 100.0
+suffix = "ms"
+
+[node name="MinSoundLabel" type="Label" parent="VBox/StripSettings"]
+layout_mode = 2
+text = "Minimum sound"
+
+[node name="MinSound" type="SpinBox" parent="VBox/StripSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Sounds shorter than this are dropped (clicks, noise)"
+max_value = 5000.0
+value = 20.0
+suffix = "ms"
+
+[node name="PreRollLabel" type="Label" parent="VBox/StripSettings"]
+layout_mode = 2
+text = "Pre-roll"
+
+[node name="PreRoll" type="SpinBox" parent="VBox/StripSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Kept before each sound"
+max_value = 1000.0
+value = 5.0
+suffix = "ms"
+
+[node name="ReleaseLabel" type="Label" parent="VBox/StripSettings"]
+layout_mode = 2
+text = "Release"
+
+[node name="Release" type="SpinBox" parent="VBox/StripSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Kept after each sound, for its tail"
+max_value = 5000.0
+value = 50.0
+suffix = "ms"
+
+[node name="CloseGapsLabel" type="Label" parent="VBox/StripSettings"]
+layout_mode = 2
+text = "Close gaps"
+
+[node name="CloseGaps" type="CheckBox" parent="VBox/StripSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Place the pieces one directly after another from the clip's start"
+
+[node name="TransientSettings" type="GridContainer" parent="VBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/h_separation = 8
+columns = 4
+
+[node name="SensitivityLabel" type="Label" parent="VBox/TransientSettings"]
+layout_mode = 2
+text = "Sensitivity"
+
+[node name="Sensitivity" type="SpinBox" parent="VBox/TransientSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Higher finds softer onsets"
+value = 50.0
+suffix = "%"
+
+[node name="MinSpacingLabel" type="Label" parent="VBox/TransientSettings"]
+layout_mode = 2
+text = "Minimum spacing"
+
+[node name="MinSpacing" type="SpinBox" parent="VBox/TransientSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Shortest distance between two cuts"
+min_value = 1.0
+max_value = 5000.0
+value = 50.0
+suffix = "ms"
+
+[node name="FadeRow" type="HBoxContainer" parent="VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="EdgeFadeLabel" type="Label" parent="VBox/FadeRow"]
+layout_mode = 2
+text = "Edge fade"
+
+[node name="EdgeFade" type="SpinBox" parent="VBox/FadeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Fade on the edges a cut makes, against clicks (0 = none)"
+max_value = 100.0
+step = 0.5
+value = 5.0
+suffix = "ms"
+
+[node name="Summary" type="Label" parent="VBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(560, 0)
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="Debounce" type="Timer" parent="."]
+unique_name_in_owner = true
+wait_time = 0.05
+one_shot = true

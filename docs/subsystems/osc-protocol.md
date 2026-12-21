@@ -1372,7 +1372,10 @@ clock. While a render runs:
 - live MIDI input is dropped.
 
 Only one render runs at a time. Files are written as `<path>.part` and renamed when the render
-succeeds, so a failed or cancelled render leaves nothing at the requested paths.
+succeeds, so a failed or cancelled render leaves nothing at the requested paths. A job counts as
+finished as soon as it has handed the engine back and sent `/render/done` or `/render/failed`, so a
+`/render/start` sent in reply (the clip export batch, spec 061) is accepted even while the old worker
+thread is still exiting.
 
 ### `/render/start` (Godot -> Rust)
 
@@ -1388,8 +1391,27 @@ succeeds, so a failed or cancelled render leaves nothing at the requested paths.
 | 7 | i | `sample_rate`: 0 renders at the engine's rate, the only rate supported so far |
 | 8 | i | `block_frames`: frames per block (32–8192); 0 uses 512 |
 | 9… | i, s | stems: `(channel_id, path)` pairs. A stem is the channel's post-fader, post-pan output (what it sends on), so a muted channel, or one silenced by solo, is silent |
+| … | s, … | option groups (spec 061), after the stem pairs, in any order: a key string followed by its arguments (table below) |
 
-At least one of the master and the stems is required. Missing parent directories are created.
+Option groups. A stem pair starts with an int and a group with its key, so a message without groups
+parses as before (an older engine rejects a message with groups as a malformed stem pair). Each
+group appears at most once, except `pre_stem`. An unknown key, a repeated key or the wrong
+arguments reject the message.
+
+| Group | Meaning |
+|---|---|
+| `"solo_instance" i:track_id s:instance_id` | Clip export: only this clip instance plays, even when it is muted; every other clip instance is silent for the render. The instance's mute flag and the others' are swapped around each block and restored inside it, so the live state never changes. Fails the render if the instance doesn't exist. Only this instance's audio clip is waited for |
+| `"pre_stem" i:channel_id s:path` | Write the channel's audio before its devices, fader and pan (the clips it plays, with their gain, fades, reverse and stretch mode). No latency compensation applies. Godot sends it with a zero tail |
+| `"normalize" f:target_db` | Scale each file so its sample peak is `target_db` dBFS (−24…0). A silent file is unchanged |
+| `"mono" i:on` | Each file has one channel holding `(L + R) / 2` |
+| `"trim_silence" i:on` | Each file starts 1 ms before its first sample above −60 dBFS and ends 10 ms after its last. A file with nothing above −60 dBFS is unchanged |
+
+With any of `normalize`, `mono` or `trim_silence` on, the render writes 32-bit float intermediates
+(`<path>.render.part`) and a second pass measures and writes each final file in the requested bit
+depth (peak and trim are measured on the rendered level, after a mono downmix). All files are
+renamed into place only once every one is written.
+
+At least one of the master, the stems and the pre-device stems is required. Missing parent directories are created.
 Before rendering, the engine waits up to 60 s for plugins and SFZ files that are still loading and
 for audio clips in the range that are still decoding. A device that failed to load or crashed fails
 the render; bypassed and deactivated devices are ignored. A malformed message is answered with
@@ -1418,9 +1440,10 @@ whole cap, so it jumps to 1.0 when the tail ends early.
 ### `/render/done [s:job_id, s:path…]` (Rust -> Godot)
 
 The render finished. The paths of the files written: the master first (when requested), then the
-stems in request order.
+stems in request order, then the pre-device stems (`pre_stem` groups) in request order.
 
 ### `/render/failed [s:job_id, s:error]` (Rust -> Godot)
 
 The render failed or was cancelled (`error` is `cancelled`), or the request was rejected (bad
-range, unknown stem channel, another render still running, …). No files were written.
+range, unknown stem channel, unknown option, missing solo instance, another render still running,
+…). No files were written.

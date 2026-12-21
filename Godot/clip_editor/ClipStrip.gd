@@ -172,6 +172,9 @@ func _project() -> Project:
 
 
 func _watch_signal(sig: Signal, cb: Callable) -> void:
+	# Instances of one clip share its clip_modified (a split leaves two on one track).
+	if sig.is_connected(cb):
+		return
 	sig.connect(cb)
 	_watched.append([sig, cb])
 

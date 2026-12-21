@@ -29,6 +29,18 @@ signal track_mode_track_selected(track: Track)
 
 @onready var midi_editor: MidiEditor = $HSplit/MainPanel/VBox/EditorSplit/MidiEditor
 
+## Shown in place of the note editor while an audio clip is bound in clip mode, or an audio track
+## is the focus track in track mode (spec 062). Untyped: the class_name may not be in the script
+## cache yet.
+@onready var audio_view = %AudioView
+## Holds the gutter and the audio view; shown and hidden with the view.
+@onready var audio_pane: HBoxContainer = %AudioPane
+## Left of the audio view, as wide as the header above it, so the view's time axis starts where
+## the ruler and the clip strip start (the note editor has its key column there).
+@onready var audio_gutter: Control = %AudioGutter
+## True while the audio view is shown instead of the note editor.
+var audio_view_shown := false
+
 ## Velocity / release lanes under the note area (docs/specs/019-note-values).
 @onready var editor_split: SplitContainer = $HSplit/MainPanel/VBox/EditorSplit
 @onready var value_pane: NoteValuePane = $HSplit/MainPanel/VBox/EditorSplit/LanePanes/NoteValuePane
@@ -81,6 +93,7 @@ var grid_helper: GridHelper:
 			midi_editor.grid_helper = gh
 			ruler.set_grid_helper(gh)
 			clip_strip.grid_helper = gh
+			audio_view.grid_helper = gh
 
 # Local cursor position (in ticks) - separate from main playhead
 # Used for paste operations and other editing functions
@@ -167,10 +180,23 @@ func _ready():
 	scale_snap_toggle.toggled.connect(_on_scale_view_toggled.bind("scale_snap"))
 	midi_editor.view_state_changed.connect(_sync_scale_toggles)
 
+	audio_view.zoom_min_pixels_per_beat = midi_editor.zoom_min_pixels_per_beat
+	audio_view.scroll_speed_h = midi_editor.scroll_speed_h
+	audio_view.smoothing = midi_editor.scroll_smoothing
+	audio_view.seek_requested.connect(_on_audio_seek_requested)
+	audio_view.context_menu_requested.connect(_on_audio_context_menu_requested)
+	audio_view.split_requested.connect(_on_audio_split_requested)
+	main_header.resized.connect(_sync_audio_gutter)
+	_sync_audio_gutter()
+	midi_editor.focus_track_changed.connect(_sync_track_mode_view)
+	_setup_reference_audio()
+
 	_editor = Sonara.editor
 	if _editor:
 		_editor.project_opened.connect(func(p: Project): _bind_project_scale(p))
+		_editor.project_opened.connect(_bind_reference_project)
 		_editor.project_closed.connect(_on_project_closed)
+		_editor.tempo_changed.connect(_on_editor_tempo_changed)
 		_editor.playback_started.connect(func(): midi_editor.transport_playing = true)
 		_editor.playback_stopped.connect(func(): midi_editor.transport_playing = false)
 	if Sonara.editor:
@@ -194,7 +220,10 @@ func _on_project_closed() -> void:
 	track_mode = false
 	track_toggles.set_tracks([])
 	track_selector.set_project(null)
+	_show_note_editor()
 	midi_editor.unbind()
+	_bind_reference_project(null)
+	reference_layer.set_axis(false, null)
 	_update_mode_ui()
 	_refresh_all_toggles()
 	_sync_clip_strip()
@@ -279,7 +308,15 @@ func _on_next_value_edited(v: float) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if is_visible_in_tree():
+	# Split at Playhead in the audio view (spec 062), when the keyboard focus is in this editor
+	# but not on the view itself (the view handles it in its own _gui_input).
+	if audio_view_shown and is_visible_in_tree() and Hotkeys.pressed(event, audio_view.SPLIT_ACTION):
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus != null and is_ancestor_of(focus):
+			_on_audio_split_requested()
+			get_viewport().set_input_as_handled()
+			return
+	if is_visible_in_tree() and not audio_view_shown:
 		for entry in [["toggle_scale_snap", scale_snap_toggle], ["toggle_fold_to_scale", fold_to_scale_toggle]]:
 			if Hotkeys.pressed(event, entry[0]):
 				var toggle: Button = entry[1]
@@ -287,7 +324,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 					toggle.button_pressed = not toggle.button_pressed
 				get_viewport().set_input_as_handled()
 				return
-	if is_visible_in_tree() and Hotkeys.pressed(event, "toggle_note_value_lanes"):
+	if is_visible_in_tree() and not audio_view_shown and Hotkeys.pressed(event, "toggle_note_value_lanes"):
 		value_lanes_toggle.button_pressed = not value_lanes_toggle.button_pressed
 		get_viewport().set_input_as_handled()
 
@@ -367,11 +404,13 @@ func _watch_bound_instance_position() -> void:
 			and _position_watched.position_changed.is_connected(_on_bound_instance_position_changed):
 		_position_watched.position_changed.disconnect(_on_bound_instance_position_changed)
 		_position_watched.instance_modified.disconnect(_refresh_playhead)
+		_position_watched.instance_modified.disconnect(_feed_audio_view)
 		_position_watched.loop_changed.disconnect(_on_bound_instance_loop_changed)
 	_position_watched = bound_clip_instance
 	if _position_watched != null:
 		_position_watched.position_changed.connect(_on_bound_instance_position_changed)
 		_position_watched.instance_modified.connect(_refresh_playhead)
+		_position_watched.instance_modified.connect(_feed_audio_view)
 		_position_watched.loop_changed.connect(_on_bound_instance_loop_changed)
 	_refresh_playhead()
 
@@ -435,8 +474,11 @@ func _apply_signature_context() -> void:
 func _on_visibility_changed():
 	"""Handle visibility changes - bind pending clips when becoming visible."""
 	if is_visible_in_tree():
-		# focus the note editor
-		midi_editor.note_editor.call_deferred("grab_focus")
+		# focus the note editor (or the audio view, which takes the keys in its place)
+		if audio_view_shown:
+			audio_view.call_deferred("grab_focus")
+		else:
+			midi_editor.note_editor.call_deferred("grab_focus")
 
 		# bind the pending clips
 		if not pending_clips.is_empty():
@@ -490,8 +532,11 @@ func _bind_pending_clips():
 ## `from_selection`: entered from a new arranger selection, so the toggles are reset from it.
 ## Otherwise (re-entry) the toggle states of the previous track-mode session are kept (REQ-021).
 func _bind_track_mode(from_selection: bool = false):
-	"""Bind to track-mode: every instrument track listed, the visible ones drawn."""
+	"""Bind to track-mode: every instrument and audio track listed, the visible ones drawn."""
 	log.info("  - Entering TRACK-MODE (song-relative positioning)")
+	# The view (note editor or audio view) follows the focus track once it is settled below, not
+	# the passing focus changes while binding (one would clamp the audio view's zoom).
+	_binding_track_mode = true
 	_update_mode_ui()
 	_apply_signature_context()
 	_refresh_scale_context()
@@ -524,8 +569,27 @@ func _bind_track_mode(from_selection: bool = false):
 	_apply_track_toggles(preferred)
 	_refresh_all_toggles()
 	log.info("  - Active track set to: '%s'" % [midi_editor.focus_track.name if midi_editor and midi_editor.focus_track else "null"])
+	_binding_track_mode = false
+	_sync_track_mode_view()
 	call_deferred("_apply_drum_view_preference")
 	_sync_clip_strip()
+	_refresh_reference_axis()
+
+
+## Set while _bind_track_mode runs: see there.
+var _binding_track_mode := false
+
+
+## Track mode shows the view of the focus track: the audio view for an audio track, else the
+## note editor (spec 062 REQ-016).
+func _sync_track_mode_view() -> void:
+	if not track_mode or _binding_track_mode:
+		return
+	var t: Track = midi_editor.focus_track
+	if t != null and t.type == Track.TrackType.AUDIO:
+		_show_track_audio_view(t)
+	else:
+		_show_note_editor()
 
 
 ## The project the listed tracks come from.
@@ -630,20 +694,320 @@ func _bind_clip_mode():
 	_update_mode_ui()
 	
 	# Bind to the last selected clip (current behavior)
+	var audio := false
 	if not selected_clips.is_empty():
 		var clip_inst = selected_clips[-1]
 		log.info("  - Binding to clip instance: ", clip_inst.id)
 		if clip_inst and clip_inst.track:
 			log.info("  - Clip's track: '%s'" % [clip_inst.track.name])
-		midi_editor.bind_to_clip_instance(clip_inst)
+		audio = _is_audio_instance(clip_inst)
 		bound_clip_instance = clip_inst
+		if audio:
+			# An audio clip opens in the audio view (spec 062 REQ-001).
+			_show_audio_view(clip_inst)
+		else:
+			_show_note_editor()
+			midi_editor.bind_to_clip_instance(clip_inst)
 		_apply_signature_context()
 		_refresh_scale_context()
 		_watch_bound_instance_position()
 		_watch_bound_instance_removal()
 		_update_clip_name()
-	call_deferred("_apply_drum_view_preference")
+	else:
+		_show_note_editor()
+	if not audio:
+		call_deferred("_apply_drum_view_preference")
 	_sync_clip_strip()
+	_feed_audio_view()
+	_refresh_reference_axis()
+
+
+# ============================================================================
+# AUDIO VIEW (spec 062)
+# ============================================================================
+
+static func _is_audio_instance(inst: ClipInstance) -> bool:
+	return inst != null and inst.clip != null and inst.clip.type == Clip.ClipType.AUDIO
+
+
+## The toolbar groups that only apply to notes; hidden while the audio view is shown (REQ-002).
+func _note_toolbar_items() -> Array[Control]:
+	var out: Array[Control] = []
+	for child in $BottomPanel/Toolbar.get_children():
+		if child is Control:
+			out.append(child)
+	return out
+
+
+## Show the audio view for `inst` in place of the note editor: the note editor is unbound and
+## suspended (the view owns the grid helper's zoom and scroll), the lane panes and the note
+## toolbar are hidden.
+func _show_audio_view(inst: ClipInstance) -> void:
+	midi_editor.unbind()
+	_enter_audio_view()
+	audio_view.bind(inst, _project())
+	_on_editor_playhead_moved(_editor.playhead_ticks if _editor else 0)
+	if is_visible_in_tree():
+		audio_view.call_deferred("grab_focus")
+
+
+## Track mode with an audio focus track: the audio view shows the track on the song axis. The
+## note editor stays bound to the track-mode tracks (only suspended and hidden), so picking an
+## instrument track shows it again as it was.
+func _show_track_audio_view(t: Track) -> void:
+	_enter_audio_view()
+	if audio_view.track != t or not audio_view.track_mode:
+		audio_view.bind_track(t, _project())
+	_on_editor_playhead_moved(_editor.playhead_ticks if _editor else 0)
+	if is_visible_in_tree():
+		audio_view.call_deferred("grab_focus")
+
+
+## Hide the note editor, its lane panes and the note toolbar; show the audio view.
+func _enter_audio_view() -> void:
+	midi_editor.suspended = true
+	midi_editor.visible = false
+	if not audio_view_shown:
+		_note_toolbar_visible = {}
+		for item in _note_toolbar_items():
+			_note_toolbar_visible[item] = item.visible
+			item.visible = false
+	audio_view_shown = true
+	_update_lane_panes()
+	_set_audio_view_visible(true)
+
+
+func _set_audio_view_visible(on: bool) -> void:
+	audio_pane.visible = on
+	audio_view.visible = on
+
+
+## The gutter left of the audio view follows the header's width (part of the ruler row), so tick
+## 0 of the view is under tick 0 of the ruler.
+func _sync_audio_gutter() -> void:
+	if audio_gutter and main_header and audio_gutter.custom_minimum_size.x != main_header.size.x:
+		audio_gutter.custom_minimum_size.x = main_header.size.x
+
+
+## Toolbar items' visibility from before the audio view hid them.
+var _note_toolbar_visible := {}
+
+
+## Back to the note editor (or to nothing bound): the reverse of `_show_audio_view`, with the zoom
+## clamped to the note editor's maximum (the audio view zooms down to samples). No-op when the
+## note editor is already shown.
+func _show_note_editor() -> void:
+	if not audio_view_shown:
+		return
+	audio_view_shown = false
+	audio_view.unbind()
+	_set_audio_view_visible(false)
+	var max_ppb := midi_editor.zoom_max_pixels_per_beat
+	if grid_helper.pixels_per_beat > max_ppb:
+		var ratio := max_ppb / grid_helper.pixels_per_beat
+		var scroll := grid_helper.scroll_position * ratio
+		grid_helper.pixels_per_beat = max_ppb
+		grid_helper.scroll_position = scroll
+	midi_editor.visible = true
+	midi_editor.suspended = false
+	for item in _note_toolbar_items():
+		item.visible = _note_toolbar_visible.get(item, true)
+	_note_toolbar_visible = {}
+	_update_lane_panes()
+
+
+## Hand the audio view what the clip strip shows as played (dimmed outside it).
+func _feed_audio_view() -> void:
+	if audio_view_shown and not track_mode:
+		audio_view.set_played_ranges(AudioClipView.played_ranges_from_bars(clip_strip.bars()))
+
+
+## Song tick for a click at `content_tick` in the audio view: snapped to the grid (Shift: free).
+func audio_seek_song_tick(content_tick: int, free := false) -> int:
+	var tick := content_tick if free or grid_helper == null else grid_helper.snap_ticks(content_tick)
+	return maxi(0, _ruler_to_song_ticks(tick))
+
+
+## A click in the waveform moves the playhead there (REQ-006).
+func _on_audio_seek_requested(content_tick: int) -> void:
+	var song := audio_seek_song_tick(content_tick, Input.is_key_pressed(KEY_SHIFT))
+	cursor_position_ticks = _song_to_ruler_ticks(song)
+	if _editor:
+		_editor.set_playhead(song)
+
+
+## The clip menu for a right click at `content_tick`: the bound instance (track mode: the focus
+## track's instance under the click, none on empty space), the snapped song tick as the split
+## position, and an anchor at the click. Returned for the menu call and the tests.
+func audio_menu_request(content_tick: int, global_pos: Vector2) -> Dictionary:
+	var instances: Array[ClipInstance] = []
+	if track_mode:
+		var hit: ClipInstance = AudioClipView.instance_at(audio_view.track, content_tick)
+		if hit:
+			instances.append(hit)
+	elif bound_clip_instance:
+		instances.append(bound_clip_instance)
+	return {
+		"instances": instances,
+		"split_tick": audio_seek_song_tick(content_tick),
+		"anchor_rect": Rect2(global_pos, Vector2.ZERO),
+		"from_x": global_pos.x,
+	}
+
+
+## Right click in the waveform: the arranger's clip menu, keeping the arranger's selection (REQ-010).
+func _on_audio_context_menu_requested(content_tick: int, global_pos: Vector2) -> void:
+	var req := audio_menu_request(content_tick, global_pos)
+	var arranger_timeline: Timeline = _editor.arranger.timeline if _editor and _editor.arranger else null
+	if arranger_timeline and not (req["instances"] as Array).is_empty():
+		arranger_timeline.open_clip_menu(req["instances"], req["split_tick"], req["anchor_rect"], req["from_x"], true)
+
+
+## What Split at Playhead acts on in the audio view at `song_tick`: the bound instance in clip
+## mode, the focus track's instance strictly around the tick in track mode (none on an edge or in
+## a gap).
+func audio_split_targets(song_tick: int) -> Array[ClipInstance]:
+	if track_mode:
+		var t: Track = audio_view.track
+		return ClipSplitActions.targets([] as Array[ClipInstance], [t] as Array[Track] if t else [] as Array[Track], song_tick)
+	var out: Array[ClipInstance] = []
+	if bound_clip_instance != null:
+		out.append(bound_clip_instance)
+	return out
+
+
+func _on_audio_split_requested() -> void:
+	if _editor:
+		split_audio_at(_editor.playhead_ticks)
+
+
+## Split the bound audio instance at song tick `song_tick` as one "Split Clip" step (REQ-008). The
+## bound instance becomes the left piece, so the editor stays on it; the arranger selection is
+## left alone (changing it would rebind this editor). In track mode the target is the focus
+## track's instance the tick is strictly inside (REQ-016). False when nothing was split.
+func split_audio_at(song_tick: int) -> bool:
+	if not audio_view_shown:
+		return false
+	var targets := audio_split_targets(song_tick)
+	if targets.is_empty():
+		return false
+	var result := ClipSplitActions.split(targets, song_tick)
+	var cmds: Array[Command] = result["cmds"]
+	if cmds.is_empty():
+		return false
+	HistoryUtil.record_many("Split Clip", cmds)
+	return true
+
+
+# ============================================================================
+# REFERENCE AUDIO (spec 062 REQ-012–015)
+# ============================================================================
+
+@onready var reference_option: OptionButton = %ReferenceAudioOption
+## The audio clips of `reference_track` drawn behind the notes. Untyped: see audio_view.
+var reference_layer = null
+## The chosen reference track; null = None. Lasts while the project is open, never saved.
+var reference_track: Track = null
+## The project whose audio tracks the picker lists.
+var _reference_project: Project = null
+## Picker item index -> track (index 0 is None).
+var _reference_items: Array[Track] = []
+
+
+func _setup_reference_audio() -> void:
+	reference_layer = ReferenceAudioLayer.new()
+	midi_editor.set_reference_layer(reference_layer)
+	reference_option.item_selected.connect(_on_reference_option_selected)
+	_rebuild_reference_options()
+
+
+## Follow `p`'s tracks for the picker. A different project drops the choice.
+func _bind_reference_project(p: Project) -> void:
+	if p == _reference_project:
+		return
+	if _reference_project != null and is_instance_valid(_reference_project):
+		if _reference_project.track_added.is_connected(_on_reference_tracks_changed):
+			_reference_project.track_added.disconnect(_on_reference_tracks_changed)
+		if _reference_project.track_removed.is_connected(_on_reference_track_removed):
+			_reference_project.track_removed.disconnect(_on_reference_track_removed)
+	_reference_project = p
+	if p != null:
+		p.track_added.connect(_on_reference_tracks_changed)
+		p.track_removed.connect(_on_reference_track_removed)
+	set_reference_track(null)
+	_rebuild_reference_options()
+
+
+## The audio tracks the picker offers, in project order.
+func reference_candidates() -> Array[Track]:
+	var out: Array[Track] = []
+	if _reference_project != null:
+		for t in _reference_project.tracks:
+			if t != null and t.type == Track.TrackType.AUDIO:
+				out.append(t)
+	return out
+
+
+## Refill the picker: None, then every audio track; keeps the current choice selected.
+func _rebuild_reference_options() -> void:
+	for t in _reference_items:
+		if t != null and is_instance_valid(t) and t.name_changed.is_connected(_on_reference_track_renamed):
+			t.name_changed.disconnect(_on_reference_track_renamed)
+	_reference_items = [null]
+	reference_option.clear()
+	reference_option.add_item("None", 0)
+	for t in reference_candidates():
+		reference_option.add_item(t.name, _reference_items.size())
+		_reference_items.append(t)
+		t.name_changed.connect(_on_reference_track_renamed)
+	reference_option.select(maxi(0, _reference_items.find(reference_track)))
+
+
+## Show `t`'s audio behind the notes (null = None).
+func set_reference_track(t: Track) -> void:
+	reference_track = t
+	if reference_layer:
+		reference_layer.set_reference(t, _reference_project)
+	var index := _reference_items.find(t)
+	if reference_option and index >= 0 and reference_option.selected != index:
+		reference_option.select(index)
+
+
+func _on_reference_option_selected(index: int) -> void:
+	set_reference_track(_reference_items[index] if index >= 0 and index < _reference_items.size() else null)
+
+
+func _on_reference_tracks_changed(_t: Track = null) -> void:
+	_rebuild_reference_options()
+
+
+## A deleted reference track resets the choice to None (REQ-014).
+func _on_reference_track_removed(t: Track) -> void:
+	if t == reference_track:
+		set_reference_track(null)
+	_rebuild_reference_options()
+
+
+func _on_reference_track_renamed(_name: String) -> void:
+	_rebuild_reference_options()
+
+
+## Point the layer at the axis the note editor shows: song ticks in track mode, the bound
+## instance's content ticks in clip mode. Called on every bind and unbind.
+func _refresh_reference_axis() -> void:
+	var p := _project()
+	if p != null:
+		_bind_reference_project(p)
+	if reference_layer:
+		reference_layer.set_axis(track_mode, null if track_mode else bound_clip_instance)
+
+
+## The project tempo changed: Raw clips map through it.
+func _on_editor_tempo_changed(_tempo: float) -> void:
+	if audio_view_shown:
+		audio_view.refresh()
+	if reference_layer:
+		reference_layer.queue_rebuild()
 
 
 # ============================================================================
@@ -1304,6 +1668,8 @@ func _on_ruler_position_requested(ticks: int):
 ## Ctrl/Cmd click: drop the note selection and mark a range start, which is also where
 ## the next paste lands (like the arranger's range start).
 func _on_ruler_selection_start_requested(ticks: int) -> void:
+	if audio_view_shown:
+		return  # note ranges only; the audio view has no range selection
 	var active = midi_editor.get_active_note_editor()
 	if active:
 		midi_editor.note_selection.clear()
@@ -1315,6 +1681,8 @@ func _on_ruler_selection_start_requested(ticks: int) -> void:
 ## Ctrl/Cmd drag: a time-range box select spanning every pitch.
 func _on_ruler_box_select_started(content_x: float) -> void:
 	_ruler_range_start = -1
+	if audio_view_shown:
+		return
 	midi_editor.begin_time_range_selection(content_x)
 
 
@@ -1336,8 +1704,9 @@ func _process_body() -> void:
 		return
 	# Line the ruler up with the note grid whatever sits to its left: the offset is the
 	# distance from the ruler's left edge to the note area's.
-	ruler.offset_x = midi_editor.note_area.global_position.x - ruler.global_position.x
-	clip_strip.offset_x = midi_editor.note_area.global_position.x - clip_strip.global_position.x
+	var axis_x: float = audio_view.global_position.x if audio_view_shown else midi_editor.note_area.global_position.x
+	ruler.offset_x = axis_x - ruler.global_position.x
+	clip_strip.offset_x = axis_x - clip_strip.global_position.x
 
 	var project: Project = _editor.project if _editor else null
 	var has_binding := track_mode or bound_clip_instance != null
@@ -1437,7 +1806,9 @@ func _check_bound_instance_gone(instance: ClipInstance) -> void:
 	selected_clips.clear()
 	_watch_bound_instance_position()
 	_watch_bound_instance_removal()
+	_show_note_editor()
 	midi_editor.unbind()
+	_refresh_reference_axis()
 	_update_mode_ui()
 	_sync_clip_strip()
 
@@ -1456,6 +1827,8 @@ func _on_editor_playhead_moved(global_playhead_ticks: int):
 	# Pass to MidiEditor
 	if midi_editor:
 		midi_editor.playhead_ticks = playhead_ticks
+	if audio_view_shown:
+		audio_view.playhead_ticks = playhead_ticks if track_mode or bound_clip_instance else -1
 
 
 ## The instance of the bound clip that plays at `song_ticks`. A clip can have several
@@ -1481,7 +1854,7 @@ func _update_lane_panes() -> void:
 		return
 	automation_pane.set_available(track_mode)
 	automation_lanes_toggle.visible = track_mode
-	lane_panes.visible = value_pane.visible or automation_pane.visible
+	lane_panes.visible = (value_pane.visible or automation_pane.visible) and not audio_view_shown
 
 
 func _update_mode_ui():
@@ -1539,6 +1912,12 @@ func _on_track_mode_toggle_toggled(pressed: bool):
 	if track_mode:
 		# Clip mode's clip (if any) decides which track to show and where to scroll.
 		var from_clip: ClipInstance = bound_clip_instance
+		# From the audio view: keep the clip where it is on screen (song ticks = content ticks
+		# shifted by the instance's content origin).
+		var keep_scroll := -1.0
+		if audio_view_shown and from_clip != null:
+			keep_scroll = grid_helper.scroll_position \
+					+ float(from_clip.content_origin_ticks()) / float(grid_helper.ppq) * grid_helper.pixels_per_beat
 		# Ensure tracks list is populated: prefer last seen track list
 		if not last_track_mode_tracks.is_empty():
 			selected_tracks = last_track_mode_tracks.duplicate()
@@ -1549,14 +1928,21 @@ func _on_track_mode_toggle_toggled(pressed: bool):
 		if from_clip and from_clip.track:
 			last_track_mode_selected_track = from_clip.track
 		_bind_track_mode()
-		_focus_track_mode_on(from_clip)
+		_focus_track_mode_on(from_clip, keep_scroll)
 		log.info("  - Switched to TRACK mode (%d tracks)" % [selected_tracks.size()])
 	else:
 		# Switching to clip-mode: the clip nearest the last interacted note, else the first one
 		var current_t = midi_editor.focus_track if midi_editor else last_track_mode_selected_track
 		if not current_t and not selected_tracks.is_empty():
 			current_t = selected_tracks[0]
-		var target_clip := _nearest_clip_for_clip_mode(current_t)
+		var target_clip: ClipInstance = null
+		if audio_view_shown and current_t != null:
+			# An audio focus track: its clip under the playhead, else the one it was entered
+			# from, else the nearest to the playhead.
+			target_clip = audio_clip_for_clip_mode(current_t, _editor.playhead_ticks if _editor else 0,
+					last_active_clip_by_track.get(current_t, null))
+		else:
+			target_clip = _nearest_clip_for_clip_mode(current_t)
 		if target_clip:
 			current_t = target_clip.track
 			selected_clips = [target_clip]
@@ -1567,8 +1953,9 @@ func _on_track_mode_toggle_toggled(pressed: bool):
 
 
 ## Track mode was entered from clip mode: make the clip's track visible, editable and current,
-## then scroll to the clip, or to the track's first clip when there was none.
-func _focus_track_mode_on(clip: ClipInstance) -> void:
+## then scroll to the clip, or to the track's first clip when there was none. `keep_scroll` >= 0
+## is the audio view's scroll that keeps the clip where clip mode showed it.
+func _focus_track_mode_on(clip: ClipInstance, keep_scroll := -1.0) -> void:
 	var track: Track = clip.track if clip and clip.track else midi_editor.focus_track
 	if track and _listed_tracks().has(track):
 		_suppress_toggle_apply = true
@@ -1581,8 +1968,33 @@ func _focus_track_mode_on(clip: ClipInstance) -> void:
 	var target := clip
 	if not target and track:
 		target = _first_clip(track)
-	if target:
+	if audio_view_shown:
+		if keep_scroll >= 0.0 and clip != null and audio_view.track == clip.track:
+			audio_view.set_scroll(keep_scroll)
+		elif target:
+			audio_view.scroll_to_song_tick(target.start_ticks)
+	elif target:
 		midi_editor.scroll_to_song_tick(target.start_ticks)
+
+
+## The clip of audio track `t` that clip mode opens when leaving track mode: the one playing at
+## `playhead`, else `remembered` while it is still on the track, else the one nearest the playhead.
+static func audio_clip_for_clip_mode(t: Track, playhead: int, remembered: ClipInstance) -> ClipInstance:
+	if t == null:
+		return null
+	var at := AudioClipView.instance_at(t, playhead)
+	if at:
+		return at
+	if remembered != null and is_instance_valid(remembered) and t.clip_instances.has(remembered):
+		return remembered
+	var best: ClipInstance = null
+	var best_dist := 0
+	for ci in t.clip_instances:
+		var dist := maxi(maxi(ci.start_ticks - playhead, playhead - ci.get_end_ticks()), 0)
+		if best == null or dist < best_dist:
+			best = ci
+			best_dist = dist
+	return best
 
 
 func _first_clip(track: Track) -> ClipInstance:

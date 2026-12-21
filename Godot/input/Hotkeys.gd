@@ -33,6 +33,8 @@ var _now_msec: Callable = Time.get_ticks_msec
 var _last_press: Dictionary = {}
 ## parent action id -> the event that completed a double tap (must not start a new one).
 var _double_consumed: Dictionary = {}
+## action id -> the chords its user binding held when it was last applied ([] on defaults).
+var _stored_chords: Dictionary = {}
 
 const META_KEY := "hotkey_context"
 const MOD_MASK := KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_MASK_ALT | KEY_MASK_META
@@ -67,12 +69,26 @@ func _on_setting_changed(key: String, _value) -> void:
 	var id := key.trim_prefix(SETTING_PREFIX)
 	if HotkeyActions.get_action(id).is_empty() or HotkeyActions.is_double_tap(id):
 		return
+	var touched: Array = _stored_chords.get(id, []).duplicate()
 	_apply(id)
 	bindings_changed.emit(id)
+	touched.append_array(_stored_chords.get(id, []))
+	# `yields` actions still on their defaults drop a chord the user has bound elsewhere
+	# (get_chords), and get it back when the user moves that binding away.
+	for a in HotkeyActions.ACTIONS:
+		if a.id == id or not a.get("yields", false) or _has_user_binding(a.id):
+			continue
+		for chord in a.get("defaults", []):
+			if chord in touched:
+				_apply(a.id)
+				bindings_changed.emit(a.id)
+				break
 
 
 ## Rebuild the InputMap action *id* from its stored chords.
 func _apply(id: String) -> void:
+	var stored = Sonara.get_config(SETTING_PREFIX + id, null)
+	_stored_chords[id] = (stored as Array).duplicate() if stored is Array else []
 	if InputMap.has_action(id):
 		InputMap.erase_action(id)
 	InputMap.add_action(id)
@@ -146,7 +162,33 @@ func get_chords(id: String) -> Array[String]:
 	if stored is Array:
 		for c in stored:
 			result.append(str(c))
+	if def.get("yields", false) and not _has_user_binding(id):
+		# A `yields` action still on its defaults leaves out a default chord the user bound to an
+		# overlapping action, so an action added later never takes a key in use (spec 059).
+		for i in range(result.size() - 1, -1, -1):
+			if _user_bound_elsewhere(def, result[i]):
+				result.remove_at(i)
 	return result
+
+
+## True when the user's config stores a binding for *id* (possibly [] for unbound).
+func _has_user_binding(id: String) -> bool:
+	return Sonara.get_config(SETTING_PREFIX + id, null) != null
+
+
+## True when another action in an overlapping context has *chord* in its stored user binding.
+func _user_bound_elsewhere(def: Dictionary, chord: String) -> bool:
+	for a in HotkeyActions.ACTIONS:
+		if a.id == def.id or a.has("double_tap_of"):
+			continue
+		if def.get("exclusive_with", "") == a.id or a.get("exclusive_with", "") == def.id:
+			continue
+		if not HotkeyActions.contexts_overlap(def.context, a.context):
+			continue
+		var stored = Sonara.get_config(SETTING_PREFIX + a.id, null)
+		if stored is Array and chord in stored:
+			return true
+	return false
 
 
 ## Label of the primary chord for the UI, "" when unbound. A double tap appends " ×2".

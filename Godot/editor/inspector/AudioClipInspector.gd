@@ -10,6 +10,9 @@
 #
 # Gain is per instance (ClipInstance.gain_offset). A drag on the slider applies live and is
 # recorded as one undo step when the mouse is released. Double-click resets to 0 dB.
+#
+# Fade in / Fade out (spec 059) show each instance's fade length as time and take a typed length
+# ("100" = 100 ms, "0.5 s"), limited like a handle drag, as one undo step for all instances.
 class_name AudioClipInspector extends InspectorSection
 
 var _mode_select: OptionButton
@@ -20,6 +23,8 @@ var _beats_edit: LineEdit
 var _reverse_toggle: Button
 var _gain_slider: HorSlider
 var _gain_edit: LineEdit
+var _fade_in_edit: LineEdit
+var _fade_out_edit: LineEdit
 var _file_label: Label
 var _path_label: Label
 var _format_label: Label
@@ -107,6 +112,13 @@ func _build() -> void:
 	gain_box.add_child(_gain_edit)
 	add_row("Gain", gain_box)
 
+	_fade_in_edit = make_text_field(func(text: String) -> void: _commit_fade(text, "in"))
+	_fade_in_edit.tooltip_text = "Fade-in length: a number in ms, or with a unit (\"250 ms\", \"1.5 s\")."
+	add_row("Fade in", _fade_in_edit)
+	_fade_out_edit = make_text_field(func(text: String) -> void: _commit_fade(text, "out"))
+	_fade_out_edit.tooltip_text = "Fade-out length: a number in ms, or with a unit (\"250 ms\", \"1.5 s\")."
+	add_row("Fade out", _fade_out_edit)
+
 	_file_label = _info_label()
 	add_row("File", _file_label)
 	_path_label = _info_label()
@@ -132,6 +144,9 @@ func _watch_models() -> void:
 	for inst in _instances():
 		watch(inst.gain_changed, _on_instance_changed)
 		watch(inst.reverse_changed, _on_instance_changed)
+		watch(inst.fades_changed, _on_fades_changed)
+		watch(inst.position_changed, _on_instance_changed)
+		watch(inst.duration_changed, _on_instance_changed)
 		watch(inst.clip_changed, _on_clip_swapped)
 		if inst.clip:
 			watch(inst.clip.clip_modified)
@@ -139,6 +154,10 @@ func _watch_models() -> void:
 
 
 func _on_instance_changed(_value = null) -> void:
+	refresh()
+
+
+func _on_fades_changed(_fade_in: int, _fade_out: int) -> void:
 	refresh()
 
 
@@ -162,6 +181,8 @@ func _refresh() -> void:
 		_gain_edit.text = ""
 	else:
 		_gain_edit.text = format_gain(float(gains[0]))
+
+	_refresh_fades(insts)
 
 	var clips: Array = []
 	for clip in _clips():
@@ -308,6 +329,39 @@ static func _channels_text(channels: int) -> String:
 			return "Stereo"
 		_:
 			return "%d" % channels
+
+
+# ============================================================================
+# FADES
+# ============================================================================
+
+func _refresh_fades(insts: Array[ClipInstance]) -> void:
+	var proj := get_project()
+	for kind in ["in", "out"]:
+		var texts: Array = []
+		for inst in insts:
+			texts.append(FadeLabel.length_text(FadeLabel.seconds_of(inst, kind, proj)))
+		show_text(_fade_in_edit if kind == "in" else _fade_out_edit, texts)
+
+
+## Set fade `kind` ("in" / "out") of every selected instance to the typed length, limited the way
+## a handle drag is (within the clip minus the other fade). One undo step.
+func _commit_fade(text: String, kind: String) -> void:
+	var seconds := FadeLabel.parse_seconds(text)
+	if is_nan(seconds):
+		return
+	var proj := get_project()
+	var cmds: Array[Command] = []
+	for inst in _instances():
+		var old := inst.get_fades()
+		var ticks := FadeLabel.ticks_of(inst, kind, seconds, proj)
+		var delta: int = ticks - int(old[0]) if kind == "in" else int(old[1]) - ticks
+		var fades := TimelineClip.dragged_fades(kind, old, delta, inst.duration_ticks)
+		var new := [fades.x, fades.y]
+		if new != old:
+			cmds.append(PropertyCommand.new("Fade In" if kind == "in" else "Fade Out", inst,
+					"set_fades", old, new).set_unpack_array())
+	HistoryUtil.execute_many("Fade In" if kind == "in" else "Fade Out", cmds)
 
 
 # ============================================================================

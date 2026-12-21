@@ -10,7 +10,7 @@ and put the logic in the model tests.
 
 ## Phase 1 — Data and detection
 
-- [ ] **T-001** [REQ-006, REQ-007] `WaveformEnvelope.read(path, first_block, block_count)`:
+- [x?] **T-001** [REQ-006, REQ-007] `WaveformEnvelope.read(path, first_block, block_count)`:
   level 0, plane A, loudest channel per block, returned as `peak` and `rms` arrays. Test with a
   synthetic file built like `test_waveform_data.gd`'s `_write_peak_file`.
   - _Files_: `Godot/support/waveform/WaveformEnvelope.gd` (new),
@@ -20,7 +20,7 @@ and put the logic in the model tests.
   - _Verify_: `Godot/tests/run_all.sh waveform_envelope waveform_data` passes
   - _Depends on_: —
 
-- [ ] **T-002** [REQ-004] `AudioSlicer.strip_silence` and `default_settings`, with the tests
+- [x?] **T-002** [REQ-004] `AudioSlicer.strip_silence` and `default_settings`, with the tests
   `_test_three_bursts_three_parts`, `_test_short_click_dropped`, `_test_short_gap_bridged`,
   `_test_silence_gives_no_cuts`.
   - _Files_: `Godot/arranger/slice/AudioSlicer.gd` (new), `Godot/tests/test_audio_slicer.gd` (new)
@@ -28,7 +28,7 @@ and put the logic in the model tests.
   - _Verify_: `Godot/tests/run_all.sh audio_slicer` passes
   - _Depends on_: —
 
-- [ ] **T-003** [REQ-005] `AudioSlicer.transients`, with `_test_four_hits_three_cuts`,
+- [x?] **T-003** [REQ-005] `AudioSlicer.transients`, with `_test_four_hits_three_cuts`,
   `_test_min_spacing_skips_hits`, `_test_sensitivity_never_fewer_cuts`; log the time for a
   450 000-block array in the last one.
   - _Files_: `Godot/arranger/slice/AudioSlicer.gd`, `Godot/tests/test_audio_slicer.gd`
@@ -38,7 +38,7 @@ and put the logic in the model tests.
 
 ## Phase 2 — Plan and commands
 
-- [ ] **T-004** [REQ-006, REQ-007] `ClipSliceActions.played_blocks`, `ranges_to_ticks`,
+- [x?] **T-004** [REQ-006, REQ-007] `ClipSliceActions.played_blocks`, `ranges_to_ticks`,
   `cuts_to_ranges`: instance ↔ block range ↔ song ticks for every stretch mode, offset and
   reverse.
   - _Files_: `Godot/history/ClipSliceActions.gd` (new), `Godot/tests/test_clip_slice.gd` (new)
@@ -47,7 +47,7 @@ and put the logic in the model tests.
     `_test_reversed_instance_mirrors`, `_test_stretch_modes_map_ticks`)
   - _Depends on_: T-001
 
-- [ ] **T-005** [REQ-008, REQ-009, REQ-010] `ClipSliceActions.pieces` and `apply`: pieces through
+- [x?] **T-005** [REQ-008, REQ-009, REQ-010] `ClipSliceActions.pieces` and `apply`: pieces through
   `ClipRangeActions.piece`, edge fades by mode, outer fades kept, Close gaps, delete + create
   commands.
   - _Files_: `Godot/history/ClipSliceActions.gd`, `Godot/tests/test_clip_slice.gd`
@@ -58,7 +58,7 @@ and put the logic in the model tests.
 
 ## Phase 3 — UI
 
-- [ ] **T-006** [REQ-001] Add `%Slice` to the clip context menu with `slice_requested`, shown and
+- [x?] **T-006** [REQ-001] Add `%Slice` to the clip context menu with `slice_requested`, shown and
   enabled per the design.
   - _Files_: `Godot/arranger/timeline/ClipContextMenu.tscn`,
     `Godot/arranger/timeline/ClipContextMenu.gd`, `Godot/tests/test_slice_dialog.gd` (new)
@@ -66,7 +66,7 @@ and put the logic in the model tests.
   - _Verify_: `Godot/tests/run_all.sh slice_dialog clip_normalize` passes
   - _Depends on_: —
 
-- [ ] **T-007** [REQ-002, REQ-003, REQ-011] Build `SliceDialog.tscn` / `.gd` and
+- [x?] **T-007** [REQ-002, REQ-003, REQ-011] Build `SliceDialog.tscn` / `.gd` and
   `SliceMarkerOverlay.gd`: settings per mode, preview of the first instance's played part,
   markers, summary with piece and skipped counts, Apply disabled for no cuts and for more than
   1000 pieces. Envelope loading and detection on the worker pool with a 50 ms debounce and a
@@ -77,7 +77,7 @@ and put the logic in the model tests.
   - _Verify_: `Godot/tests/run_all.sh slice_dialog` passes
   - _Depends on_: T-003, T-005
 
-- [ ] **T-008** [REQ-008, REQ-012] Wire it: `Timeline` opens the dialog on `slice_requested`;
+- [x?] **T-008** [REQ-008, REQ-012] Wire it: `Timeline` opens the dialog on `slice_requested`;
   Apply records "Slice Clips" as one step, saves the settings under the `slice_dialog` config
   key, and the Timeline selects the pieces; the dialog opens with the saved settings.
   - _Files_: `Godot/arranger/timeline/Timeline.gd`, `Godot/arranger/slice/SliceDialog.gd`,
@@ -88,7 +88,7 @@ and put the logic in the model tests.
 
 ## Phase 4 — Docs
 
-- [ ] **T-009** [REQ-all] `CHANGELOG.md` line, "Audio slicing" paragraph in
+- [x?] **T-009** [REQ-all] `CHANGELOG.md` line, "Audio slicing" paragraph in
   `docs/subsystems/godot-architecture.md`, glossary entries in `CONTEXT.md`.
   - _Files_: `CHANGELOG.md`, `docs/subsystems/godot-architecture.md`, `CONTEXT.md`
   - _Output_: feature documented

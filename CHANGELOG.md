@@ -9,10 +9,24 @@ All notable user-visible changes to Sonara are listed here. The format follows
 ### Added
 
 - Dropping several audio files from the Browser onto a track places them one after another from the drop point, each at its file's length, as one undo step. The drop is refused when the clips would overlap a clip already on the track.
+- Split at playhead (spec 059): press S in the arranger to split the selected clips under the playhead (or, with none of those, the clips under it on the selected tracks) at the playhead, as one undo step. Both pieces stay selected, so you can move the playhead and press S again. The key can be changed in Settings > Shortcuts; if you already use S for something else, the new action starts unbound.
+- Clicking a clip in the arranger (no modifier, no drag) while the transport is stopped also moves the playhead there, snapped to the grid: click where the cut should go, then press S.
+- Slice… for audio clips (spec 060): right-click audio clips and choose Slice… to cut them where their sounds are. Strip silence keeps the sounding parts and drops the silence between them (Threshold, Minimum silence, Minimum sound, Pre-roll, Release, optionally Close gaps); Split at transients cuts where each sound starts and keeps everything (Sensitivity, Minimum spacing). The dialog previews the cuts on the waveform and counts the pieces as you change a setting; Apply replaces each clip by its pieces as one undo step, with a short Edge fade on the cut edges against clicks. No audio file is written, and the dialog remembers the settings you last applied.
+- Export clips… (spec 061, #49): right-click clips (audio, MIDI or both) and choose Export clips… to write one WAV per clip into a folder, named after the clip with an optional prefix (clips with the same name are numbered 01, 02, …). Each file holds only that clip, from silence, at one of three effects levels: Clip only (audio clips as placed, no devices), Track effects (through the track's channel) or Track and master effects (as heard in the mix, the default). The tail runs until silent by default, so reverbs ring out. The dialog warns about clips on muted or soloed-out channels and about files it would replace, shows "Rendering 2 of 4…", and on cancel keeps the files already written. The Export Audio dialog also offers Selected clips as a source.
+- Normalize, Mono and Trim silence for every export (spec 061): Normalize scales each file so its loudest sample reaches a target (−1 dBFS by default), Mono writes one channel (the average of left and right), Trim silence drops silence at the start and end (below −60 dBFS, keeping 1 ms before and 10 ms after). They apply to the mix, the stems and clip files alike.
+- The inspector shows Fade in and Fade out fields for selected audio clips (in ms below one second, in seconds above). Type a length (`100` = 100 ms, `0.5 s`) to set it on every selected clip as one undo step.
+- Audio clips open in the clip editor (spec 062): select or double-click an audio clip to see its waveform under the clip editor's ruler, as the clip plays it (reversed, with its gain and stretch, stereo as two lanes), with the parts the clip doesn't play dimmed. Shift+wheel zooms in down to single samples, the wheel (or Alt+wheel) scrolls and a middle drag pans. Click to move the playhead, press S to split the clip there (the editor stays on the left piece), drag the fade handles to fade in or out, and right-click for the clip menu. Track mode lists audio tracks too: with an audio track in focus the view shows all of the track's audio clips where they play in the song (looped clips with their repeats), with the same click, S, fade and menu actions on each clip; with an instrument track in focus it shows the note editor as before.
+- Reference audio in the note editor (spec 062): pick an audio track under Reference in the clip editor's toolbar to draw its clips dimmed behind the notes, where they play in the song, in clip mode and track mode. Clicks still go to the notes. The choice lasts while the project is open and isn't saved.
+
+### Changed
+
+- Selecting an audio clip no longer shows an empty piano roll in the clip editor; the note tools are hidden while an audio clip is shown.
 
 ### Fixed
 
 - An audio file dropped from the Browser onto a track sometimes stayed at the 4-beat placeholder length (and showed no waveform) instead of taking the file's length. This happened with short samples when the engine finished decoding before it reported the load as started.
+- Splitting a clip, or clearing a range through it, no longer leaves a fade-out on the left piece that ends at the cut (or a fade-in at the start of the right piece).
+- Cancel in the Export Audio dialog now stops the running export and leaves no partial file behind; before, it only showed "Cancelling…".
 
 ## [0.3.1-beta.1] - 2026-12-03
 

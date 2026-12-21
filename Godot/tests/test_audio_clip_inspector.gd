@@ -33,6 +33,8 @@ func run_tests() -> void:
 	await _test_gain_reset_and_typed()
 	await _test_mixed_gain()
 	_test_parse_format()
+	await _test_fade_fields()
+	await _test_fade_commit()
 	await _test_waveform_gain()
 	util.test_recorder = Callable()
 
@@ -160,6 +162,60 @@ func _test_mixed_gain() -> void:
 	_assert(s._gain_edit.text == "" and s._gain_edit.placeholder_text == "—", "different gains show the dash")
 	b.set_gain_offset(0.0)
 	_assert(s._gain_edit.text == "0.0 dB", "equal gains show the value")
+	panel.queue_free()
+
+
+## Spec 059: Fade in / Fade out fields show the length as time and follow the model.
+func _test_fade_fields() -> void:
+	_project.tempo = 120.0
+	var panel = await _panel()
+	var a = _audio_instance()
+	a.duration_ticks = 3840
+	a.set_fades(480, 0)
+	panel.set_selection([a])
+	var s = _audio_section(panel)
+	_assert(s._fade_in_edit.text == "250 ms", "fade-in of 480 ticks at 120 BPM shows 250 ms: '%s'" % s._fade_in_edit.text)
+	_assert(s._fade_out_edit.text == "0 ms", "no fade-out shows 0 ms: '%s'" % s._fade_out_edit.text)
+	a.set_fades(480, 2880)
+	_assert(s._fade_out_edit.text == "1.50 s", "set_fades updates the field: '%s'" % s._fade_out_edit.text)
+	var b = _audio_instance(3840)
+	b.duration_ticks = 3840
+	panel.set_selection([a, b])
+	_assert(s._fade_in_edit.text == "" and s._fade_in_edit.placeholder_text == "—", "different fades show the dash")
+	b.set_fades(480, 0)
+	_assert(s._fade_in_edit.text == "250 ms", "equal fades show the value")
+	panel.queue_free()
+
+
+## Spec 059: typed fade lengths, units, the drag limit and one undo step for all instances.
+func _test_fade_commit() -> void:
+	_project.tempo = 120.0
+	var panel = await _panel()
+	var a = _audio_instance()
+	a.duration_ticks = 3840
+	var b = _audio_instance(3840)
+	b.duration_ticks = 3840
+	b.set_fades(0, 960)
+	panel.set_selection([a, b])
+	var s = _audio_section(panel)
+	_recorded.clear()
+	s._fade_in_edit.text_submitted.emit("100")
+	_assert(a.fade_in_ticks == 192 and b.fade_in_ticks == 192, "'100' is a 100 ms fade-in on both: %d %d" % [a.fade_in_ticks, b.fade_in_ticks])
+	_assert(_recorded.size() == 1, "one undo step for all instances")
+	_assert(s._fade_in_edit.text == "100 ms", "the field shows the result: '%s'" % s._fade_in_edit.text)
+	s._fade_in_edit.text_submitted.emit("0.5 s")
+	_assert(a.fade_in_ticks == 960, "'0.5 s' is a 500 ms fade-in: %d" % a.fade_in_ticks)
+	_recorded.clear()
+	s._fade_in_edit.text_submitted.emit("60 s")
+	_assert(a.fade_in_ticks == 3840, "a fade longer than the clip is limited to the clip: %d" % a.fade_in_ticks)
+	_assert(b.get_fades() == [2880, 960], "the limit leaves room for the other fade: %s" % [b.get_fades()])
+	_recorded[0].undo()
+	_assert(a.get_fades() == [960, 0] and b.get_fades() == [960, 960], "undo restores every instance")
+	s._fade_out_edit.text_submitted.emit("250 ms")
+	_assert(a.fade_out_ticks == 480 and b.fade_out_ticks == 480, "the fade-out field sets the fade-out")
+	var before = a.get_fades()
+	s._fade_out_edit.text_submitted.emit("nonsense")
+	_assert(a.get_fades() == before, "garbage is ignored")
 	panel.queue_free()
 
 

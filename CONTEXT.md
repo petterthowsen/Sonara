@@ -38,6 +38,11 @@ Subsystem deep-dives live in `docs/subsystems/`; decision records in `docs/adr/`
 - **Track** — a sequencer lane, separate from channels; points at one via `default_channel_id`.
 - **Clip** — note or audio content living on a track. Audio clips carry `recorded_bpm` for BPM-based time-stretching (`stretch = project_bpm / recorded_bpm`).
 - **ClipInstance** — a placement of a clip on a track, with a tick position (and per-instance fractional playback position for stretched audio).
+- **Slice** — replacing an audio clip instance by several instances of the same clip (the pieces), each at the timeline position where that part played before (spec 060). No audio file is written. Two modes: Strip silence and Split at transients.
+- **Strip silence** — the Slice mode that keeps the sounding parts (level above the threshold, plus pre-roll and release) and drops the silence between them. **Split at transients** is the mode that cuts at every detected onset and keeps everything.
+- **Edge fade** — the short fade a Slice puts on the edges its cuts create (default 5 ms, at most half the piece), against clicks. In Split at transients only the piece ending at a cut gets one, so the attack after the cut stays untouched.
+- **Clip export** — exporting one WAV file per selected clip instance, each rendered with only that instance playing (others silent, even on the same track; a muted selected instance plays) and starting cold, at one of three effects levels: Clip only, Track effects, Track and master effects (spec 061). One render job per file, queued by `RenderService.start_batch`.
+- **Pre-device stem** — a channel's audio before its devices, fader and pan: the clips it plays as placed (gain, fades, reverse, stretch mode). What Clip only exports (`pre_stem` in `/render/start`).
 
 ## Devices
 
@@ -107,6 +112,11 @@ Subsystem deep-dives live in `docs/subsystems/`; decision records in `docs/adr/`
 - **`sync_to_engine()`** — full-state resync method on data models, used on (re)connect/project load.
 - **Paste anchor** — where an arranger paste lands: `ClipSelectionManager.anchor_track` (the insertion track) and `anchor_tick`. Set by the last click on a lane, clip or ruler, and by selecting a track in the tracklist (its active track). A range selection is time-only (start/end ticks); it does not contain the anchor track, which only picks the lane that receives the topmost pasted clip. Pasting uses the range start, else `anchor_tick`, else the playhead.
 - **GridHelper** — the shared tempo/zoom/scroll/snap object converting ticks ↔ pixels; views share one instance.
+- **Clip editor** — the primary panel for editing a clip's content (`clip_editor/ClipEditor`): a ruler, the clip strip and, below them, the note editor or the audio view. **Clip mode** shows one bound instance in clip-content ticks; **track mode** shows instrument and audio tracks in song ticks, the focus track in the note editor or, for an audio track, the audio view.
+- **Note editor** — the clip editor's piano roll / Drum View (`MidiEditor`), for MIDI clips.
+- **Audio view** — what the clip editor shows in place of the note editor when the bound clip (clip mode) is an audio clip, or the focus track (track mode) is an audio track: the waveform as it plays (reverse, gain, stretch), on the clip editor's axis, with fade handles, click to seek, S to split at the playhead and the clip menu. In track mode it shows every audio clip of the focus track at its song position (spec 062).
+- **Clip strip** — the row under the clip editor's ruler that draws and edits the bound instance (clip mode) or the focus track's clips (track mode); its played range is what the audio view leaves undimmed (spec 054).
+- **Reference audio** — an audio track chosen in the clip editor's toolbar whose clips are drawn dimmed behind the notes and grid, at the song positions where they play, to line notes up with a recording. Lasts while the project is open; not saved (spec 062).
 - **Note map** — labels/colours per pitch on a channel (`NONE`/`AUTO`/`NAMED` mode). Labels only, never sent to the engine. An Auto map comes from the first Drum Machine (pad names) or zoned Layer (slot names per mapped input note) on the root chain.
 - **Project scale** — the key at the start of the project: one root pitch class (C–B) plus a scale type (`MusicalScale`), or none; saved with the project, set from the main toolbar. Its 12-bit mask reaches the engine on `/project/scale` as the base key (specs 026/027).
 - **Key change** — an arranger-ruler marker (Key lane) that changes the project scale from its tick onward; root + type picked from a `ScalePicker` dropdown, snapped to bar lines. Tick-anchored (spec 034).

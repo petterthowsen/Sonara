@@ -157,8 +157,6 @@ const MAX_LOOP_WAVEFORMS := 64
 const FADE_HANDLE_SIZE := 9.0
 ## Extra pixels around a fade handle that still grab it.
 const FADE_HANDLE_GRAB := 2.0
-## Segments per drawn fade curve.
-const FADE_CURVE_POINTS := 24
 ## "in" or "out" while a fade handle is dragged, else "".
 var _fade_drag: String = ""
 ## Fades as [in, out] when the drag started, for clamping and the undo step.
@@ -1210,11 +1208,7 @@ func _draw_fade_overlay() -> void:
 ## One quarter-sine fade from x0 to x1 (rising: silence to full, else full to silence), as the
 ## engine plays it, with the area above the curve dimmed.
 func _draw_fade_curve(x0: float, x1: float, rising: bool, top: float, bottom: float) -> void:
-	var curve := PackedVector2Array()
-	for i in FADE_CURVE_POINTS + 1:
-		var t := float(i) / FADE_CURVE_POINTS
-		var g := sin(t * PI * 0.5) if rising else cos(t * PI * 0.5)
-		curve.append(Vector2(lerpf(x0, x1, t), bottom - g * (bottom - top)))
+	var curve: PackedVector2Array = FadeLabelScript.curve_points(x0, x1, rising, top, bottom)
 	var shade := curve.duplicate()
 	shade.append(Vector2(x0, top) if rising else Vector2(x1, top))
 	fade_overlay.draw_colored_polygon(shade, Color(0, 0, 0, 0.35))
