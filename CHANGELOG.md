@@ -6,6 +6,8 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0-beta.1] - 2026-12-21
+
 ### Added
 
 - Dropping several audio files from the Browser onto a track places them one after another from the drop point, each at its file's length, as one undo step. The drop is refused when the clips would overlap a clip already on the track.
