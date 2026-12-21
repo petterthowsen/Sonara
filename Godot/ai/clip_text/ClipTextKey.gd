@@ -41,9 +41,11 @@ static func velocity_to_tier(velocity: int) -> int:
 	return best
 
 
-## Parse `Cmin`, `Gmaj`, `F# dorian`. Empty dict if unknown.
+## Parse `Cmin`, `Gmaj`, `F# dorian`, `Bb Harmonic Minor`, `C phrygian_dominant`: a root plus any
+## catalogue scale (id or label) or alias (`m`, `min`, `aeolian`, `maj`, `ion`); a bare root is
+## major. Empty dict if unknown. See `make` for the fields.
 static func parse_key(text: String) -> Dictionary:
-	var s := text.strip_edges()
+	var s := text.strip_edges().replace("♯", "#").replace("♭", "b")
 	if s.is_empty():
 		return {}
 	# Root may include #/b: C, F#, Bb
@@ -62,25 +64,72 @@ static func parse_key(text: String) -> Dictionary:
 	var semi := Midi._note_name_to_semitone(root)
 	if semi < 0:
 		return {}
-	var qual := rest.strip_edges().to_lower()
-	var intervals: Array[int] = MusicalScale.intervals_for("major")
-	var quality := "maj"
-	if qual.begins_with("min") or qual.begins_with("aeol") or qual == "m":
-		intervals = MusicalScale.intervals_for("natural_minor")
-		quality = "min"
-	elif qual.begins_with("dor"):
-		intervals = MusicalScale.intervals_for("dorian")
-		quality = "dorian"
-	elif qual.begins_with("mix"):
-		intervals = MusicalScale.intervals_for("mixolydian")
-		quality = "mixolydian"
-	elif qual.is_empty() or qual.begins_with("maj") or qual.begins_with("ion"):
-		intervals = MusicalScale.intervals_for("major")
-		quality = "maj"
-	else:
-		intervals = MusicalScale.intervals_for("natural_minor" if qual.begins_with("m") else "major")
-		quality = "min" if qual.begins_with("m") else "maj"
-	return {"root": semi, "quality": quality, "intervals": intervals, "label": root + quality}
+	var type_id := _scale_from_text(rest)
+	# A root written with an accidental names the key signature: Gbmaj in flats, A#min in sharps.
+	var named := 1 if root.substr(1).to_lower() == "b" else (0 if root.substr(1) == "#" else -1)
+	var key := make(semi, type_id, named)
+	key["label"] = root + str(key.quality)
+	return key
+
+
+## The key for a root pitch class and a MusicalScale type id, or {} for no scale. Fields: root,
+## type_id, quality (`maj`, `min`, `dorian`, `mixolydian`, else the type id), intervals, label
+## (`Bb Dorian`) and names (12 pitch-class spellings, see `spellings`). `flats` 1 or 0 forces the
+## signature's direction; -1 lets the scale decide.
+static func make(root: int, type_id: String, flats: int = -1) -> Dictionary:
+	var scale := MusicalScale.make(root, type_id)
+	if scale.is_none():
+		return {}
+	var quality: String = {"major": "maj", "natural_minor": "min", "dorian": "dorian", "mixolydian": "mixolydian"}.get(scale.type_id, scale.type_id)
+	return {
+		"root": scale.root, "type_id": scale.type_id, "quality": quality,
+		"intervals": MusicalScale.intervals_for(scale.type_id), "label": scale.display_name(),
+		"names": spellings(scale, flats),
+	}
+
+
+## Pitch-class names (index 0–11) for a key. Notes of the scale follow its key signature
+## (MusicalScale.uses_flats: all flats or all sharps, as the piano roll spells the key); notes
+## outside the scale are named by their degree from the root (b2, b3, b6, b7 flat; #4 sharp).
+## White keys are always plain letters, so every name parses back with Midi.note_name_to_midi.
+## `force_flats` 1 or 0 overrides the signature's direction (a root spelled Gb or A#).
+static func spellings(scale: MusicalScale, force_flats: int = -1) -> Array[String]:
+	var flats := scale.uses_flats() if force_flats < 0 else force_flats == 1
+	var pcs := scale.pitch_classes()
+	var out: Array[String] = []
+	for pc in 12:
+		var flat: bool
+		if pcs.has(pc):
+			flat = flats
+		else:
+			flat = degree_label(pc, {"root": scale.root}).begins_with("b")
+		out.append((Midi.FLAT_NOTE_NAMES if flat else Midi.NOTE_NAMES)[pc])
+	return out
+
+
+## Catalogue type id for the text after a root (`min`, `dorian`, ` Harmonic Minor`). Unknown
+## text keeps the old rule: starting with `m` is minor, anything else major.
+static func _scale_from_text(text: String) -> String:
+	var q := text.strip_edges().to_lower().replace("_", " ").replace("-", " ")
+	while q.contains("  "):
+		q = q.replace("  ", " ")
+	if q in ["", "maj", "major", "ion", "ionian"]:
+		return "major"
+	if q in ["m", "min", "minor", "aeol", "aeolian"]:
+		return "natural_minor"
+	var compact := q.replace(" ", "")
+	for t in MusicalScale.TYPES:
+		if compact == str(t.id).replace("_", "") or compact == str(t.label).to_lower().replace(" ", "").replace("-", ""):
+			return str(t.id)
+	if q.begins_with("dor"):
+		return "dorian"
+	if q.begins_with("mix"):
+		return "mixolydian"
+	if q.begins_with("maj") or q.begins_with("ion"):
+		return "major"
+	if q.begins_with("min") or q.begins_with("aeol"):
+		return "natural_minor"
+	return "natural_minor" if q.begins_with("m") else "major"
 
 
 ## Scale-degree token (`1`, `b3`, `#4`) for a MIDI pitch in this key.
@@ -95,8 +144,12 @@ static func degree_label(midi_note: int, key: Dictionary) -> String:
 	return str(names.get(pc, ""))
 
 
-## Pitch name, using flats when the degree is flat (Bb3 vs A#3).
+## Pitch name in the key's spelling (`Bb3` in Bb minor, `A#3` in B major); sharps with no key.
+## A key without `names` (built by hand) uses the degree rule for every note.
 static func pitch_name(midi_note: int, key: Dictionary = {}) -> String:
+	if key.has("names"):
+		@warning_ignore("integer_division")
+		return str(key.names[posmod(midi_note, 12)]) + str((midi_note / 12) - 2)
 	var deg := degree_label(midi_note, key)
 	if deg.begins_with("b"):
 		return _flat_name(midi_note)

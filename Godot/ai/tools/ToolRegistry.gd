@@ -26,6 +26,15 @@ func get_openrouter_tools() -> Array:
 	return out
 
 
+## Every registered tool, in registration order.
+func get_tools() -> Array:
+	var out: Array = []
+	for tool in _tools.values():
+		if tool is AiTool:
+			out.append(tool)
+	return out
+
+
 ## Look up a tool by name.
 func get_tool(name: String) -> AiTool:
 	return _tools.get(name)
@@ -53,6 +62,12 @@ static func create_default() -> ToolRegistry:
 	var reg := ToolRegistry.new()
 	reg.register(ListProjectTool.new())
 	reg.register(SetTempoTool.new())
+	reg.register(ListTempoChangesTool.new())
+	reg.register(SetTempoChangeTool.new())
+	reg.register(RemoveTempoChangeTool.new())
+	reg.register(ListKeyChangesTool.new())
+	reg.register(SetKeyChangeTool.new())
+	reg.register(RemoveKeyChangeTool.new())
 	reg.register(ListMarkersTool.new())
 	reg.register(CreateMarkerTool.new())
 	reg.register(ListTracksTool.new())

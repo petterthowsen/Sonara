@@ -230,7 +230,7 @@ static func _format_header(clip: Object, o: Dictionary) -> String:
 	]
 	var key_label := str(o.get("key_label", ""))
 	if not key_label.is_empty():
-		bits.append("key %s" % key_label)
+		bits.append("key %s" % (key_label if not key_label.contains(" ") else "\"%s\"" % key_label))
 	var tempo := float(o.get("tempo", 0.0))
 	if tempo > 0.0:
 		bits.append("tempo %d" % int(tempo))

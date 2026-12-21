@@ -10,7 +10,7 @@ tool_gate`), not in parallel with a cargo build.
 
 ## Phase 1 — foundations (no network, no behaviour change)
 
-- [ ] **T-001** [REQ-006] Add `AiTool.is_read_only()` and mark the read-only tools.
+- [x] **T-001** [REQ-006] Add `AiTool.is_read_only()` and mark the read-only tools.
   - _Files_: `Godot/ai/tools/AiTool.gd`, `ListProjectTool.gd`, `ListMarkersTool.gd`,
     `ListTracksTool.gd`, `ListChannelsTool.gd`, `ListDevicesTool.gd`, `SearchAssetsTool.gd`,
     `ListAssetsTool.gd`, `ListAutomationTool.gd`, `GetDeviceTool.gd`, `ListClipsTool.gd`,
@@ -19,20 +19,20 @@ tool_gate`), not in parallel with a cargo build.
   - _Verify_: `Godot/tests/run_all.sh -j1 ai/tests` still passes (pinned set is tested in T-007)
   - _Depends on_: —
 
-- [ ] **T-002** [REQ-004] Add `ToolRegistry.get_tools()`.
+- [x] **T-002** [REQ-004] Add `ToolRegistry.get_tools()`.
   - _Files_: `Godot/ai/tools/ToolRegistry.gd`
   - _Output_: tools in registration order
   - _Verify_: covered by T-007's tool-list comparison
   - _Depends on_: —
 
-- [ ] **T-003** [REQ-010] `ToolGate`: awaitable first-come-first-served lock.
+- [x] **T-003** [REQ-010] `ToolGate`: awaitable first-come-first-served lock.
   - _Files_: `Godot/ai/tools/ToolGate.gd`, `Godot/ai/tests/test_tool_gate.gd`
   - _Output_: `acquire()`, `release()`, `is_held()`; a warning when held longer than 120 s
   - _Verify_: `test_tool_gate.gd` — two overlapping holders run one after the other in arrival
     order; a third queued behind them runs last
   - _Depends on_: —
 
-- [ ] **T-004** [REQ-010] The built-in assistant holds the gate around each tool batch.
+- [x] **T-004** [REQ-010] The built-in assistant holds the gate around each tool batch.
   - _Files_: `Godot/ai/Assistant.gd`
   - _Output_: `tool_gate` member; `_run_turn` acquires before `begin_macro` and releases after
     `end_macro`, on the cancel path too
@@ -40,7 +40,7 @@ tool_gate`), not in parallel with a cargo build.
     from the batch releases
   - _Depends on_: T-003
 
-- [ ] **T-005** [REQ-007, REQ-008] `PromptTemplate.split`, `McpGuide`, `ProjectContextTool`.
+- [x] **T-005** [REQ-007, REQ-008] `PromptTemplate.split`, `McpGuide`, `ProjectContextTool`.
   - _Files_: `Godot/ai/prompt/PromptTemplate.gd`, `Godot/ai/mcp/McpGuide.gd`,
     `Godot/ai/mcp/ProjectContextTool.gd`, `Godot/ai/tests/test_mcp_guide.gd`
   - _Output_: `split()` → `{guide, project}`; `McpGuide.instructions()` (MCP preface, guide
@@ -53,7 +53,7 @@ tool_gate`), not in parallel with a cargo build.
 
 ## Phase 2 — protocol and HTTP (still no socket)
 
-- [ ] **T-006** [REQ-003, REQ-014] `McpHttp`: request parsing and response writing.
+- [x] **T-006** [REQ-003, REQ-014] `McpHttp`: request parsing and response writing.
   - _Files_: `Godot/ai/mcp/McpHttp.gd`, `Godot/ai/tests/test_mcp_http.gd`
   - _Output_: `parse`, `response`, `is_local_host`, `is_allowed_origin`; limits 16 KiB headers,
     4 MiB body; `411` without `Content-Length`, `417` for `Expect`
@@ -62,7 +62,7 @@ tool_gate`), not in parallel with a cargo build.
     without port and refuse `evil.example` and `127.0.0.1.evil.example`
   - _Depends on_: —
 
-- [ ] **T-007** [REQ-004, REQ-005, REQ-006, REQ-009, REQ-012, REQ-013, REQ-014] `McpProtocol`:
+- [x] **T-007** [REQ-004, REQ-005, REQ-006, REQ-009, REQ-012, REQ-013, REQ-014] `McpProtocol`:
   tool listing and tool calls, legacy era.
   - _Files_: `Godot/ai/mcp/McpProtocol.gd`, `Godot/ai/tests/test_mcp_protocol.gd`
   - _Output_: `handle(headers, body_text)` → `{status, body}`; `initialize`,
@@ -75,7 +75,7 @@ tool_gate`), not in parallel with a cargo build.
     nothing; `initialize` version echo and fallback; passes with no API key
   - _Depends on_: T-001, T-002, T-003, T-005
 
-- [ ] **T-008** [REQ-005, REQ-007, REQ-014] `McpProtocol`: 2026-07-28 era.
+- [x] **T-008** [REQ-005, REQ-007, REQ-014] `McpProtocol`: 2026-07-28 era.
   - _Files_: `Godot/ai/mcp/McpProtocol.gd`, `Godot/ai/tests/test_mcp_protocol.gd`
   - _Output_: era detection from `params._meta`; `server/discover`; `resultType`, `ttlMs`,
     `cacheScope`; header validation (`-32020`), version check (`-32022` with `data`); `404`
@@ -88,14 +88,14 @@ tool_gate`), not in parallel with a cargo build.
 
 ## Phase 3 — the server
 
-- [ ] **T-009** [REQ-001, REQ-002] Register the settings.
+- [x] **T-009** [REQ-001, REQ-002] Register the settings.
   - _Files_: `Godot/settings/Settings.gd`
   - _Output_: `ai/mcp/enabled` (BOOL, false) and `ai/mcp/port` (INT, 7010, 1024–65535) under
     AI → "MCP Server"
   - _Verify_: `Godot/tests/run_all.sh -j1 settings_registry` passes; both rows show in Settings → AI
   - _Depends on_: —
 
-- [ ] **T-010** [REQ-001, REQ-002, REQ-003, REQ-011, REQ-015, REQ-017, REQ-018] `McpServer`
+- [x?] **T-010** [REQ-001, REQ-002, REQ-003, REQ-011, REQ-015, REQ-017, REQ-018] `McpServer`
   node, created by `Assistant`.
   - _Files_: `Godot/ai/mcp/McpServer.gd`, `Godot/ai/Assistant.gd`
   - _Output_: listens on `127.0.0.1`; per-frame polling only while running; origin/host
@@ -113,7 +113,7 @@ tool_gate`), not in parallel with a cargo build.
 
 ## Phase 4 — UI
 
-- [ ] **T-011** [REQ-015, REQ-016] Settings control with status and copy buttons.
+- [x?] **T-011** [REQ-015, REQ-016] Settings control with status and copy buttons.
   - _Files_: `Godot/ai/mcp/McpSettingControl.tscn`, `Godot/ai/mcp/McpSettingControl.gd`,
     `Godot/settings/Settings.gd` (`.scene(...)` on `ai/mcp/enabled`)
   - _Output_: a scene (nodes by `%UniqueName`): checkbox, status line (Off / Running / the
@@ -124,7 +124,7 @@ tool_gate`), not in parallel with a cargo build.
     Claude Code unedited
   - _Depends on_: T-010
 
-- [ ] **T-012** [REQ-016] Activity indicator in the Assistant panel.
+- [x?] **T-012** [REQ-016] Activity indicator in the Assistant panel.
   - _Files_: `Godot/ai/ui/AssistantPanel.tscn`, `Godot/ai/ui/AssistantPanel.gd`
   - _Output_: `%McpStatus` in the `Meta` row; hidden while the server is off; names the
     client after a request and clears five minutes after the last one; tooltip with URL and
@@ -135,7 +135,7 @@ tool_gate`), not in parallel with a cargo build.
 
 ## Phase 5 — docs
 
-- [ ] **T-013** [REQ-all] Subsystem doc, ADR, AGENTS.md, changelog.
+- [x] **T-013** [REQ-all] Subsystem doc, ADR, AGENTS.md, changelog.
   - _Files_: `docs/subsystems/godot-ai-assistant.md`,
     `docs/adr/0027-in-process-mcp-server.md`, `AGENTS.md`, `CHANGELOG.md`
   - _Output_: "MCP server" section (layers, eras, gate, settings, how to connect a client,
@@ -157,6 +157,12 @@ tool_gate`), not in parallel with a cargo build.
     at once both finish correctly (REQ-010); MCP Inspector works in the current and a legacy
     protocol setting. Ask before starting an engine: one may already hold port 7000
   - _Depends on_: T-013
+
+  - _Progress 2026-12-21_: a Claude Code session connected to the running app and called all
+    42 tools, each succeeding at least once; edits read back correctly and `analyze` returned
+    (live step 3 in part, step 4 without the scrolling check). Not yet run: steps 1, 2, 5–9,
+    and the two-undo check of step 3. The tool and editor defects that session found are
+    outside this spec and tracked separately.
 
 - [ ] **T-015** [REQ-all] Converge.
   - _Files_: `docs/specs/063-mcp-server/tasks.md`

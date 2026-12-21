@@ -66,8 +66,15 @@ func _test_builder_helpers() -> void:
 
 func _test_sub_categories() -> void:
 	var subs: Array = _settings.get_sub_categories(_settings.CATEGORY_AI)
-	_assert(subs == ["Connection", "Chat", "Audio", "Debug"],
-		"AI sub-categories are Connection, Chat, Audio, Debug in registration order (got %s)" % [subs])
+	_assert(subs == ["Connection", "Chat", "Audio", "Debug", "MCP Server"],
+		"AI sub-categories are Connection, Chat, Audio, Debug, MCP Server in registration order (got %s)" % [subs])
+	var enabled = _settings.get_setting("ai/mcp/enabled")
+	var port = _settings.get_setting("ai/mcp/port")
+	_assert(enabled != null and enabled.type == _settings.Type.BOOL and enabled.default == false
+		and enabled.sub_category == "MCP Server", "ai/mcp/enabled is a BOOL, off by default, under MCP Server")
+	_assert(port != null and port.type == _settings.Type.INT and port.default == 7010
+		and port.min_val == 1024 and port.max_val == 65535 and port.sub_category == "MCP Server",
+		"ai/mcp/port is an INT, 7010 by default, 1024-65535, under MCP Server")
 
 
 func _test_categories_hide_empty() -> void:

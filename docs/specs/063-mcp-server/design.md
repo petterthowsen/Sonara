@@ -177,6 +177,38 @@ for `tools/call`) missing or different from the body → `-32020`.
 Tool entry: `inputSchema` is `get_parameters()`, `description` is `get_description()`,
 `annotations` is `{readOnlyHint: tool.is_read_only(), openWorldHint: false}`.
 
+### Wire details fixed during implementation (2026-12-21)
+
+Checked against the 2026-07-28 and 2025-11-25 specifications while building T-007/T-008; where
+they differ from the tables above, these win:
+
+- `server/discover` and modern `ping` results carry `resultType: "complete"`.
+- `supportedVersions`, and `data.supported` of `-32022`, list all four served versions
+  (`2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-03-26`).
+- `Mcp-Name` may arrive Base64-encoded (`=?base64?…?=`) and is decoded before comparison; a
+  header value with characters outside visible ASCII, space and tab is a `-32020` failure.
+- `Mcp-Method` is required on modern notifications as well as requests.
+- Legacy era: a request other than `initialize` whose `MCP-Protocol-Version` header names an
+  unsupported version gets `400` (`-32022`; `-32020` when the header says `2026-07-28` but the
+  body has no `_meta` version). A missing header is accepted.
+- Header overflow is `431`.
+
+### Behaviour fixed during implementation (2026-12-21)
+
+- Settings rows write their value as soon as they are edited (`SettingRow._write_value`), not
+  when the dialog is applied, so the server starts, stops or restarts on each edit; stepping
+  the port restarts it per step, and Cancel restores the previous values.
+- Request checks run in the order Origin, Host, path, method: a foreign host gets `403` even
+  on an unknown path.
+- A client that sends no `clientInfo` shows as "MCP client". Activity is cleared when the
+  server stops or restarts.
+- A request the HTTP parser rejects outright (`411`, `417`, `431`, `400`) gets that status
+  even from a foreign origin, since the parser runs before the Origin and Host checks. No body
+  is processed in either case.
+- A tool call still running when the server stops finishes and records its activity; the
+  panel hides the indicator while stopped and the next start clears it.
+- The status line has a fourth state, "Starting…" (enabled, not yet running, no error).
+
 ### Read-only tools (REQ-006)
 
 `AiTool.is_read_only()` is added, default `false`. It returns `true` in: `ListProjectTool`,

@@ -17,16 +17,21 @@ All notable user-visible changes to Sonara are listed here. The format follows
 - The inspector shows Fade in and Fade out fields for selected audio clips (in ms below one second, in seconds above). Type a length (`100` = 100 ms, `0.5 s`) to set it on every selected clip as one undo step.
 - Audio clips open in the clip editor (spec 062): select or double-click an audio clip to see its waveform under the clip editor's ruler, as the clip plays it (reversed, with its gain and stretch, stereo as two lanes), with the parts the clip doesn't play dimmed. Shift+wheel zooms in down to single samples, the wheel (or Alt+wheel) scrolls and a middle drag pans. Click to move the playhead, press S to split the clip there (the editor stays on the left piece), drag the fade handles to fade in or out, and right-click for the clip menu. Track mode lists audio tracks too: with an audio track in focus the view shows all of the track's audio clips where they play in the song (looped clips with their repeats), with the same click, S, fade and menu actions on each clip; with an instrument track in focus it shows the note editor as before.
 - Reference audio in the note editor (spec 062): pick an audio track under Reference in the clip editor's toolbar to draw its clips dimmed behind the notes, where they play in the song, in clip mode and track mode. Clicks still go to the notes. The choice lasts while the project is open and isn't saved.
+- The assistant (and MCP clients) can read and edit tempo changes and key changes along the timeline: list them, add or change one at a bar (a tempo change jumps there or ramps from the previous one; the changes after it follow its new tempo), remove one or all, and set the project's base key at bar 1. Each edit is one undo step.
+- MCP server (spec 063): let an MCP client such as Claude Code or Claude Desktop work on the open project with the same tools as the built-in assistant (read and write tracks, clips, notes, devices and the mixer, each change one undo step). No OpenRouter key is needed. It is off by default; turn it on in Settings → AI → MCP Server, which shows the address (`http://127.0.0.1:7010/mcp` by default) and a button that copies a ready-made client configuration. Only connections from this computer are accepted.
 
 ### Changed
 
+- The assistant's default prompt (`~/.config/sonara/aichat/system_prompt.md`) now updates itself when a new version of Sonara changes it, as long as you haven't edited it. If you have, your copy is kept and the log says the default has changed; delete the file to get the new default back.
 - Selecting an audio clip no longer shows an empty piano roll in the clip editor; the note tools are hidden while an audio clip is shown.
+- The assistant's score text (`read_section`) now states the tempo and key in effect over the bars it shows, including tempo and key changes inside them, and spells notes in that key (Bb and Eb in Bb Dorian, not A# and D#). `read_clip` spells notes in the project's key where the clip plays, and a `key` passed to either tool now spells flat keys such as Bb minor and Eb major correctly.
 
 ### Fixed
 
 - An audio file dropped from the Browser onto a track sometimes stayed at the 4-beat placeholder length (and showed no waveform) instead of taking the file's length. This happened with short samples when the engine finished decoding before it reported the load as started.
 - Splitting a clip, or clearing a range through it, no longer leaves a fade-out on the left piece that ends at the cut (or a fade-in at the start of the right piece).
 - Cancel in the Export Audio dialog now stops the running export and leaves no partial file behind; before, it only showed "Cancelling…".
+- Deleting the focused channel, or opening or creating another project, now clears the channel focus. Before, the deleted channel (or one from the previous project) stayed focused, so the device lane could reopen on it and the assistant described its devices as if they still existed.
 
 ## [0.3.1-beta.1] - 2026-12-03
 

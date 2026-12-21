@@ -19,6 +19,10 @@ func get_parameters() -> Dictionary:
 	}
 
 
+func is_read_only() -> bool:
+	return true
+
+
 func execute(args: Dictionary) -> Dictionary:
 	var project_v = require_project()
 	if project_v is Dictionary:

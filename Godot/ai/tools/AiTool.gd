@@ -18,6 +18,12 @@ func get_parameters() -> Dictionary:
 	return {"type": "object", "properties": {}}
 
 
+## True when the tool changes nothing (project, transport or files), so an MCP client may
+## auto-approve it. Unmarked tools count as mutating.
+func is_read_only() -> bool:
+	return false
+
+
 ## Run the tool. Returns `{ok:true, data:{}}` or `{ok:false, error:"..."}`.
 func execute(_args: Dictionary) -> Dictionary:
 	return fail("Not implemented")
@@ -369,6 +375,51 @@ static func resolve_start_ticks(project: Project, args: Dictionary, key: String 
 		return maxi(0, n2)
 	var ticks := ClipTextTime.parse_bbt(s, project.ppq, project.time_numerator, project.time_denominator)
 	return ticks if ticks >= 0 else 0
+
+
+## Required song position `key` as ticks, or fail(...): a bar number (`9`) or `bar.beat.tick`
+## (`9.3.240`), with bars counted through the time signature map like the ruler and the section
+## tools (`ScoreSection.where` formats the other way). Never falls back to the playhead, and
+## refuses text it cannot read instead of reading it as 1.1.000.
+static func resolve_song_position(project: Project, args: Dictionary, key: String = "at") -> Variant:
+	var hint := "a bar number or bar.beat.tick, e.g. 9 or 9.1.000"
+	var v = args.get(key)
+	if v == null or str(v).strip_edges().is_empty():
+		return fail("%s is required (%s)" % [key, hint])
+	var text := str(v).strip_edges()
+	if v is float or v is int:
+		if not is_equal_approx(float(v), roundf(float(v))):
+			return fail("%s: %s is not a whole bar; use bar.beat.tick, e.g. 9.3.000" % [key, str(v)])
+		text = str(int(v))
+	var parts := text.replace(":", ".").split(".")
+	if parts.size() > 3:
+		return fail("%s: bad position '%s' (%s)" % [key, text, hint])
+	var nums: Array[int] = []
+	for p in parts:
+		if not p.strip_edges().is_valid_int():
+			return fail("%s: bad position '%s' (%s)" % [key, text, hint])
+		nums.append(p.strip_edges().to_int())
+	var bar := nums[0]
+	var beat := nums[1] if nums.size() > 1 else 1
+	var tick := nums[2] if nums.size() > 2 else 0
+	if bar < 1 or beat < 1 or tick < 0:
+		return fail("%s: '%s' is before the song start; bars and beats count from 1 (1.1.000 is the start)" % [key, text])
+	var map := project.time_signature_map
+	var segs := map.segments(project.time_numerator, project.time_denominator, project.ppq)
+	var seg: Dictionary = segs[0]
+	for s in segs:
+		if int(s.bar) > bar:
+			break
+		seg = s
+	var num := int(seg.numerator)
+	var beat_t := int(seg.beat_ticks)
+	if beat > num:
+		return fail("%s: beat %d is past the end of bar %d, which is in %d/%d (beats 1–%d); use %d.1.000 for the next bar" % [
+			key, beat, bar, num, int(seg.denominator), num, bar + 1])
+	if tick >= beat_t:
+		return fail("%s: tick %d is past the end of the beat; in %d/%d a beat is %d ticks (0–%d)" % [
+			key, tick, num, int(seg.denominator), beat_t, beat_t - 1])
+	return int(seg.tick) + (bar - int(seg.bar)) * int(seg.bar_ticks) + (beat - 1) * beat_t + tick
 
 
 ## `start`/`end` (end exclusive) or `start` + `bars`, falling back to the selected range.

@@ -48,6 +48,24 @@ func update_point(point_id: int, tick: int, bpm: float) -> void:
 	changed.emit()
 
 
+## Replace every point with `target` ([[tick, bpm], ...]), one `changed` signal. A point that
+## stays on its tick keeps its id.
+func set_points(target: Array) -> void:
+	var ids := {}
+	for p in points:
+		ids[int(p["tick"])] = p["id"]
+	points.clear()
+	for t in target:
+		var tick := maxi(0, int(t[0]))
+		var id: int = ids.get(tick, -1)
+		if id < 0:
+			id = _next_id
+			_next_id += 1
+		points.append({"id": id, "tick": tick, "bpm": clamp_bpm(float(t[1]))})
+	_sort()
+	changed.emit()
+
+
 func remove_point(point_id: int) -> void:
 	var index := index_of(point_id)
 	if index < 0:

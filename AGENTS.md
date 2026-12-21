@@ -85,6 +85,7 @@ Pan is applied only in pass 2 and once per route target in pass 3, never while r
 - The `data/` models (`Project`, `Track`, `Channel`, `Clip`, `DeviceInstance`, `VirtualStage` in `data/Stage.gd`, …) sync themselves with the engine. The UI calls a setter such as `channel.set_volume()`. The model updates its state, sends OSC, and emits a signal, and the UI updates from that signal. To add a synced property, add the signal and setter and wire it into `sync_to_engine()`. UI code never sends OSC directly.
 - `components/GridHelper.gd` handles tempo, zoom, scroll and snapping, and converts between ticks and pixels. Views share one instance.
 - Device visuals extend `devices/DeviceView.gd`. Subscribe to device data streams in `_on_view_shown` and unsubscribe in `_on_view_hidden`.
+- The MCP server (`ai/mcp/`, spec 063, ADR 0027) is a child node of the `Assistant` autoload that serves the assistant's `ToolRegistry`, `ToolGate` and prompt context to external MCP clients over HTTP on `127.0.0.1` (off by default, `ai/mcp/*` settings). It is unrelated to `addons/godot_ai`, the editor's MCP plugin.
 
 The full OSC address reference is in `docs/subsystems/osc-protocol.md`. When you add an OSC message, update the route in `osc/routes/` (and `osc/encode.rs` for a status), the command in `audio/commands/`, and the doc.
 
@@ -106,6 +107,7 @@ The full OSC address reference is in `docs/subsystems/osc-protocol.md`. When you
 | Config system | `godot-config-system.md` |
 | DAWproject import and export, transfer report | `dawproject.md` |
 | Drag and drop | `godot-drag-and-drop.md` |
+| AI assistant (tools, prompt, chat) and MCP server | `godot-ai-assistant.md` |
 
 ## Debugging
 

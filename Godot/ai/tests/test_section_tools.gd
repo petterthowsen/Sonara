@@ -67,6 +67,10 @@ func run_tests() -> void:
 	_test_read_section_keyswitch()
 	_test_read_section_off_grid()
 	_test_read_section_cap()
+	_test_key_spelling()
+	_test_read_section_tempo_header()
+	_test_read_section_key_header_and_spelling()
+	_test_read_clip_project_key()
 	_test_registered()
 	# T-011
 	_test_write_section_one_undo()
@@ -806,3 +810,100 @@ func _test_performance() -> void:
 	var edit_ms := (Time.get_ticks_usec() - t2) / 1000.0
 	print("changing write 16 bars x 8 tracks: %.1f ms" % edit_ms)
 	_assert(changed.get("ok", false), "perf changing write ok: %s" % changed.get("error", ""))
+
+
+# --- Tempo and key in effect, key-aware spelling ------------------------------------------------
+
+func _test_key_spelling() -> void:
+	var k: GDScript = load("res://ai/clip_text/ClipTextKey.gd")
+	var cases := {
+		"Bbmin": {70: "Bb3", 63: "Eb3", 68: "Ab3", 61: "Db3", 66: "Gb3"},
+		"Ebmaj": {63: "Eb3", 70: "Bb3", 68: "Ab3", 61: "Db3", 66: "Gb3"},
+		"Dmin": {70: "Bb3", 63: "Eb3", 61: "C#3"},
+		"Bb dorian": {70: "Bb3", 61: "Db3", 63: "Eb3", 68: "Ab3"},
+		"Bbdorian": {70: "Bb3", 61: "Db3"},
+		"Amaj": {61: "C#3", 66: "F#3", 68: "G#3", 63: "D#3", 70: "Bb3"},
+		"Cmaj": {70: "Bb3", 66: "F#3", 63: "Eb3"},
+		"Gbmaj": {66: "Gb3", 70: "Bb3"},
+		"F#maj": {66: "F#3", 70: "A#3"},
+		"A#min": {70: "A#3", 63: "D#3"},
+		"F harmonic minor": {68: "Ab3", 61: "Db3", 64: "E3"},
+		"C blues": {66: "Gb3", 63: "Eb3", 70: "Bb3"},
+		"Bb minor pentatonic": {70: "Bb3", 61: "Db3", 68: "Ab3"},
+	}
+	for key_text in cases:
+		var key: Dictionary = k.parse_key(key_text)
+		_assert(not key.is_empty(), "%s parses" % key_text)
+		for pitch in cases[key_text]:
+			var got: String = k.pitch_name(pitch, key)
+			_assert(got == cases[key_text][pitch], "%s spells %d as %s, got %s" % [key_text, pitch, cases[key_text][pitch], got])
+			_assert(Midi.note_name_to_midi(got) == pitch, "%s parses back to %d" % [got, pitch])
+	_assert(k.pitch_name(70) == "A#3", "no key keeps sharps")
+	_assert(k.parse_key("F# harmonic minor").type_id == "harmonic_minor" and k.parse_key("C phrygian_dominant").type_id == "phrygian_dominant", "catalogue scales parse")
+	_assert(k.parse_key("Cmin").type_id == "natural_minor" and k.parse_key("Gmaj").type_id == "major" and k.parse_key("Bbm").type_id == "natural_minor" and k.parse_key("E").type_id == "major", "aliases parse")
+	_assert(k.make(0, "none").is_empty(), "no scale is no key")
+	# Both spellings of a pitch parse to the same note.
+	var plan: Array = _section.bar_plan(_setup().project, 1, 1).plan
+	var st: GDScript = load("res://ai/clip_text/ScoreText.gd")
+	var a: Dictionary = st.parse("Bass: Bb2/4 A#2 Eb3 D#3 |", plan, {"ppq": 960})
+	_assert(a.get("ok", false) and a.lines[0].notes.map(func(n): return n.pitch) == [58, 58, 63, 63], "both spellings parse: %s" % [a])
+
+
+func _test_read_section_tempo_header() -> void:
+	var s := _setup(["Keys"])
+	s.project.tempo = 130.0
+	_clip(s.project, s.Keys, "Line", 0, 8 * 3840, [[60, 0, 960]])
+	var header := func(bars: String) -> String: return str(_read({"bars": bars, "tracks": ["Keys"]}).get("text", "")).get_slice("\n", 0)
+	_assert(header.call("1-2").contains("   tempo 130"), "no tempo changes: the base tempo: %s" % header.call("1-2"))
+	s.project.tempo_map.set_points([[_bar(s.project, 5) - 1, 130.0], [_bar(s.project, 5), 140.0]])
+	_assert(header.call("4-5").contains("   tempo 130, 140 from bar 5"), "a jump inside the section: %s" % header.call("4-5"))
+	_assert(header.call("5-6").contains("   tempo 140") and not header.call("5-6").contains("130"), "after the jump: %s" % header.call("5-6"))
+	s.project.tempo_map.set_points([[_bar(s.project, 5) - 1, 130.0], [_bar(s.project, 5), 140.0], [_bar(s.project, 9), 90.0]])
+	_assert(header.call("5-6").contains("   tempo 140 ramping to 90 by bar 9"), "a ramp running past the section: %s" % header.call("5-6"))
+	_assert(header.call("7-8").contains("   tempo 115 ramping to 90 by bar 9"), "starting mid-ramp: %s" % header.call("7-8"))
+	_assert(header.call("4-10").contains("   tempo 130, 140 from bar 5 ramping to 90 by bar 9"), "jump then ramp: %s" % header.call("4-10"))
+	var text: String = _read({"bars": "4-5", "tracks": ["Keys"]}).text
+	var back := _write({"text": text})
+	_assert(back.get("ok", false) and back.data.added + back.data.removed + back.data.changed == 0, "the new header writes back: %s\n%s" % [back.get("error", back.get("data")), text])
+
+
+func _test_read_section_key_header_and_spelling() -> void:
+	var s := _setup(["Keys"])
+	s.project.set_scale(10, "dorian")
+	_clip(s.project, s.Keys, "Line", 0, 2 * 3840, [[70, 0, 960], [61, 960, 960], [63, 1920, 960], [68, 2880, 960], [70, 3840, 3840]])
+	var out := _read({"bars": "1"})
+	var text := str(out.get("text", ""))
+	_assert(text.get_slice("\n", 0).ends_with("   key Bb Dorian"), "header names the project key: %s" % text)
+	_assert(text.contains("Bb3/4 Db3 Eb3 Ab3"), "Bb Dorian spelled with flats: %s" % text)
+	_assert(not text.contains("#"), "no sharps: %s" % text)
+	# A key change inside the section: each note is spelled in the key where it starts.
+	s.project.set_scale(3, "major")
+	s.project.key_change_map.add_change(3840, 4, "major")
+	text = str(_read({"bars": "1-2"}).get("text", ""))
+	_assert(text.get_slice("\n", 0).contains("   key Eb Major, E Major from bar 2"), "header names the key change: %s" % text)
+	_assert(text.contains("Bb3/4 Db3 Eb3 Ab3 | A#3/1"), "Eb major in bar 1, E major in bar 2: %s" % text)
+	var back := _write({"text": text})
+	_assert(back.get("ok", false) and back.data.added + back.data.removed + back.data.changed == 0, "spelled text writes back unchanged: %s" % [back.get("error", back.get("data"))])
+	# An explicit key spells the whole section and is what the header shows.
+	text = str(_read({"bars": "1-2", "key": "Bbmin"}).get("text", ""))
+	_assert(text.get_slice("\n", 0).ends_with("   key Bbmin") and text.contains("| Bb3/1"), "the key argument wins: %s" % text)
+	_assert(not _read({"bars": "1", "key": "Hmaj"}).get("ok", true), "an unknown key is refused")
+	# No scale: today's sharps, no key in the header.
+	s.project.set_scale(0, "none")
+	s.project.key_change_map.remove_change(s.project.key_change_map.changes[0]["id"])
+	text = str(_read({"bars": "1"}).get("text", ""))
+	_assert(not text.get_slice("\n", 0).contains("key") and text.contains("A#3/4"), "no scale: sharps, no key: %s" % text)
+
+
+func _test_read_clip_project_key() -> void:
+	var s := _setup(["Keys"])
+	s.project.set_scale(10, "natural_minor")
+	_clip(s.project, s.Keys, "Riff", 0, 3840, [[70, 0, 960], [63, 960, 960], [68, 1920, 960]])
+	var tool: Object = load("res://ai/tools/ReadClipTool.gd").new()
+	var out: Dictionary = tool.execute({"clip": "Riff"})
+	var text := str(out.get("text", out.get("data", {}).get("text", "")))
+	_assert(text.contains("Bb3") and text.contains("Eb3") and text.contains("Ab3") and not text.contains("#"), "read_clip spells in the project key: %s" % text)
+	_assert(not text.contains("key ") and not text.contains(" b7"), "no key header or degrees unless asked: %s" % text)
+	out = tool.execute({"clip": "Riff", "key": "Bbmin"})
+	text = str(out.get("text", out.get("data", {}).get("text", "")))
+	_assert(text.contains("Bb3") and text.contains("key Bbmin"), "with a key: %s" % text)

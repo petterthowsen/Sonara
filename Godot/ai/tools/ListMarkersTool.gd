@@ -10,6 +10,10 @@ func get_description() -> String:
 	return "List ruler markers (named song sections such as Intro, Verse) in timeline order with start/end bar.beat.tick. End is exclusive."
 
 
+func is_read_only() -> bool:
+	return true
+
+
 func execute(_args: Dictionary) -> Dictionary:
 	var project = require_project()
 	if project is Dictionary:

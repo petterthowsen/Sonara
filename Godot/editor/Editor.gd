@@ -374,6 +374,12 @@ func focus_channel(channel: Channel) -> void:
 		channel_focused.emit(channel)
 
 
+## A removed channel can't stay focused (undoing the delete doesn't restore focus).
+func _on_project_channel_removed(channel: Channel) -> void:
+	if focused_channel == channel:
+		focus_channel(null)
+
+
 ## Set arranger track selection. The last selected track is active and drives DeviceLane.
 func set_track_selection(tracks: Array[Track], active: Track, apply_record_arm: bool = true) -> void:
 	selected_tracks.clear()
@@ -593,6 +599,9 @@ func open_project(p: Project, path: String = "", connect_engine: bool = true) ->
 		project.loop_changed.connect(_on_loop_changed)
 	if not project.loop_follow_changed.is_connected(_on_loop_follow_changed):
 		project.loop_follow_changed.connect(_on_loop_follow_changed)
+	# Connected before project_opened so focus is cleared before the views react to a removal.
+	if not project.channel_removed.is_connected(_on_project_channel_removed):
+		project.channel_removed.connect(_on_project_channel_removed)
 
 	# Update UI state
 	_update_transport_ui()
@@ -645,6 +654,8 @@ func close_project() -> void:
 		project.loop_changed.disconnect(_on_loop_changed)
 	if project.loop_follow_changed.is_connected(_on_loop_follow_changed):
 		project.loop_follow_changed.disconnect(_on_loop_follow_changed)
+	if project.channel_removed.is_connected(_on_project_channel_removed):
+		project.channel_removed.disconnect(_on_project_channel_removed)
 
 	project = null
 	project_path = ""
@@ -656,6 +667,8 @@ func close_project() -> void:
 	history.clear()
 	focused_track = null
 	selected_tracks.clear()
+	# The closed project's channel must not stay focused into the next project.
+	focus_channel(null)
 
 	project_closed.emit()
 	logger.info("[Editor] Project closed")

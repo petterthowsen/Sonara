@@ -26,6 +26,10 @@ var client: OpenRouterClient
 var store: ConversationStore = ConversationStore.new()
 var registry: ToolRegistry = ToolRegistry.create_default()
 var prompt_context: PromptContext = PromptContext.new()
+## Shared with the MCP server: one tool batch or MCP call runs at a time (spec 063, REQ-010).
+var tool_gate: ToolGate = ToolGate.new()
+## The MCP server (spec 063): serves `registry` to external clients while `ai/mcp/enabled` is on.
+var mcp: McpServer
 
 var _busy: bool = false
 var _cancel: bool = false
@@ -46,6 +50,9 @@ func _ready() -> void:
 	client.message_finished.connect(_on_client_finished)
 	client.request_failed.connect(_on_client_failed)
 	client.request_cancelled.connect(_on_client_cancelled)
+	mcp = McpServer.new(registry, tool_gate, prompt_context)
+	mcp.name = "McpServer"
+	add_child(mcp)
 	call_deferred("_wire_editor")
 	set_process(true)
 
@@ -296,6 +303,8 @@ func _run_turn() -> void:
 			break
 		if assistant_msg.tool_calls.is_empty():
 			break
+		# Held around the whole batch, macro included; every path below reaches release().
+		await tool_gate.acquire()
 		if hist:
 			hist.begin_macro("Assistant")
 		for tc in assistant_msg.tool_calls:
@@ -310,6 +319,7 @@ func _run_turn() -> void:
 			conv.messages.append(tool_msg)
 		if hist:
 			hist.end_macro()
+		tool_gate.release()
 		store.schedule_save()
 		conversation_changed.emit()
 		rounds += 1

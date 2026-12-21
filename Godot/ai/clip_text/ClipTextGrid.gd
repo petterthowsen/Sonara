@@ -299,7 +299,7 @@ static func _lane_label(pitch: int, drums: bool, key: Dictionary, drum_names: Di
 	if drums:
 		return ClipTextKey.drum_label(pitch, drum_names)
 	var name := ClipTextKey.pitch_name(pitch, key)
-	if key.is_empty():
+	if key.is_empty() or key.get("spell_only", false):
 		return name
 	var deg := ClipTextKey.degree_label(pitch, key)
 	return "%s  %s" % [name, deg]

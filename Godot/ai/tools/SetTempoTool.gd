@@ -13,7 +13,7 @@ func get_name() -> String:
 
 
 func get_description() -> String:
-	return "Set the project tempo (BPM) and/or time signature (e.g. 3/4, 6/8). Clip notes keep their tick positions. Undoable."
+	return "Set the project's base tempo (BPM) and/or time signature (e.g. 3/4, 6/8). Clip notes keep their tick positions. Tempo changes (list_tempo_changes) override the base tempo. Undoable."
 
 
 func get_parameters() -> Dictionary:
@@ -59,7 +59,10 @@ func execute(args: Dictionary) -> Dictionary:
 		bits.append("tempo %s → %s BPM" % [_fmt_bpm(old_tempo), _fmt_bpm(project.tempo)] if not is_equal_approx(old_tempo, project.tempo) else "tempo already %s BPM" % _fmt_bpm(project.tempo))
 	if not sig.is_empty():
 		bits.append("time signature %s → %s" % [old_sig, new_sig] if old_sig != new_sig else "time signature already %s" % new_sig)
-	return ok_text("Set " + ", ".join(bits), {"tempo": project.tempo, "time_signature": new_sig})
+	var text := "Set " + ", ".join(bits)
+	if bpm > 0.0 and not project.tempo_map.is_empty():
+		text += ". Note: %d tempo changes override the base tempo, so it is not heard; see list_tempo_changes" % project.tempo_map.points.size()
+	return ok_text(text, {"tempo": project.tempo, "time_signature": new_sig})
 
 
 ## `[numerator, denominator]` from `"7/8"`, or fail(...).

@@ -53,6 +53,15 @@ theme_override_font_sizes/font_size = 11
 clip_text = true
 text_overrun_behavior = 3
 
+[node name="McpStatus" type="Label" parent="Content/Meta" unique_id=1517024386]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 0
+theme_type_variation = &"Caption"
+theme_override_font_sizes/font_size = 11
+text = "MCP"
+
 [node name="Cancel" type="Button" parent="Content/Meta" unique_id=169836308]
 visible = false
 layout_mode = 2

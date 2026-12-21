@@ -16,6 +16,7 @@ func get_description() -> String:
 		+ "`|` between bars: notes `D1/8` (pitch/value, dotted /8. , triplet /8t), chords `[D2 A2]/8`, rests `r/8`, ties `A3/4~`, "
 		+ "velocity `@90` when it changes, keyswitches `ks:Name`; a token without a value repeats the previous one on that line. "
 		+ "Drum tracks are an indented grid. Bars follow the signature map (7/8 bars are 3360 ticks). "
+		+ "The header gives the tempo and key in effect, with any change inside the bars; notes are spelled in that key (Bb, not A#, in flat keys). "
 		+ "Up to %d bars per call. Edit with write_section." % MAX_BARS
 	)
 
@@ -26,9 +27,13 @@ func get_parameters() -> Dictionary:
 		"properties": {
 			"bars": {"type": "string", "description": "Bars to read, e.g. \"5-8\" or \"3\". Default: the selected range"},
 			"tracks": {"type": "array", "items": {"type": "string"}, "description": "Track names. Default: every instrument track with notes in the bars"},
-			"key": {"type": "string", "description": "Key for flat spelling, e.g. Dmin"},
+			"key": {"type": "string", "description": "Spell notes in this key instead of the project's key at these bars, e.g. Bbmin, Ebmaj, F# dorian"},
 		},
 	}
+
+
+func is_read_only() -> bool:
+	return true
 
 
 func execute(args: Dictionary) -> Dictionary:
@@ -63,7 +68,18 @@ func execute(args: Dictionary) -> Dictionary:
 	var span := ScoreSection.bar_plan(project, first, last)
 	var plan: Array = span.plan
 	var key_label := str(args.get("key", "")).strip_edges()
-	var ctx := {"ppq": project.ppq, "key": ClipTextKey.parse_key(key_label), "tempo": project.tempo, "key_label": key_label}
+	var ctx := {"ppq": project.ppq, "tempo": project.tempo, "tempo_text": tempo_phrase(project, span.start, span.end)}
+	if not key_label.is_empty():
+		var parsed := ClipTextKey.parse_key(key_label)
+		if parsed.is_empty():
+			return fail("Unknown key '%s'; use a root and a scale, e.g. Bbmin, Ebmaj or F# dorian" % key_label)
+		ctx.key = parsed
+		ctx.key_label = key_label
+	else:
+		var segs := key_segments(project, span.start, span.end)
+		ctx.key = segs[0].key
+		ctx.key_at = segs.slice(1)
+		ctx.key_text = key_phrase(project, span.start, span.end)
 	var rows: Array = []
 	var empty := PackedStringArray()
 	var shown := 0
@@ -125,3 +141,82 @@ func _bar_range(project: Project, args: Dictionary) -> Dictionary:
 			"last": map.bar_at_tick(maxi(int(time_range.start), int(time_range.end) - 1), num, den, project.ppq),
 		}
 	return {"error": "bars is required (no range is selected), e.g. \"1-8\""}
+
+
+## The tempo over song ticks [s, e) as one short phrase: `130`, `130, 140 from bar 5`,
+## `140 ramping to 90 by bar 9` (a ramp that ends after the section included), or a range with a
+## count when more than three changes fall inside.
+static func tempo_phrase(project: Project, s: int, e: int) -> String:
+	var map := project.tempo_map
+	if map.is_empty():
+		return TempoChangeToolUtil.fmt_bpm(project.tempo)
+	var start := snappedf(map.get_bpm_at_tick(float(s), project.tempo), 0.1)
+	var text := TempoChangeToolUtil.fmt_bpm(start)
+	var lo := start
+	var hi := start
+	var events := 0
+	for r in TempoChangeToolUtil.rows_of(project):
+		var tick := int(r.tick)
+		if tick <= s or (tick >= e and str(r.into) != "ramp"):
+			if tick >= e:
+				break
+			continue
+		if str(r.into) == "steady":
+			continue
+		if str(r.into) == "ramp":
+			text += " ramping to %s by %s" % [TempoChangeToolUtil.fmt_bpm(r.bpm), _pos(project, tick)]
+		else:
+			text += ", %s from %s" % [TempoChangeToolUtil.fmt_bpm(r.bpm), _pos(project, tick)]
+		events += 1
+		lo = minf(lo, float(r.bpm))
+		hi = maxf(hi, float(r.bpm))
+		if tick >= e:
+			break
+	if events > 3:
+		return "%s to %s, %d changes (list_tempo_changes)" % [TempoChangeToolUtil.fmt_bpm(lo), TempoChangeToolUtil.fmt_bpm(hi), events]
+	return text
+
+
+## The key over song ticks [s, e): `Bb Dorian`, `Bb Dorian, F Major from bar 9`, or "" when no
+## scale is set there.
+static func key_phrase(project: Project, s: int, e: int) -> String:
+	var start := project.get_scale_at_tick(s)
+	var bits: PackedStringArray = [_key_text(start)]
+	var prev := start
+	var count := 0
+	for c in project.key_change_map.changes:
+		var tick := int(c.tick)
+		if tick <= s or tick >= e:
+			continue
+		var scale := MusicalScale.make(int(c.root), str(c.type_id))
+		if ListKeyChangesTool.same_key(scale, prev):
+			continue
+		count += 1
+		bits.append("%s from %s" % [_key_text(scale), _pos(project, tick)])
+		prev = scale
+	if count == 0 and start.is_none():
+		return ""
+	if count > 3:
+		return "%s, then %d key changes (list_key_changes)" % [bits[0], count]
+	return ", ".join(bits)
+
+
+## Spelling keys over song ticks [s, e): [{at (section-local tick), key}], the first at 0.
+static func key_segments(project: Project, s: int, e: int) -> Array:
+	var start := project.get_scale_at_tick(s)
+	var out: Array = [{"at": 0, "key": ClipTextKey.make(start.root, start.type_id)}]
+	for c in project.key_change_map.changes:
+		var tick := int(c.tick)
+		if tick > s and tick < e:
+			out.append({"at": tick - s, "key": ClipTextKey.make(int(c.root), str(c.type_id))})
+	return out
+
+
+static func _key_text(scale: MusicalScale) -> String:
+	return "none" if scale.is_none() else scale.display_name()
+
+
+## `bar 5` on a barline, else `5.2.480`.
+static func _pos(project: Project, tick: int) -> String:
+	var w := TempoChangeToolUtil.where(project, tick)
+	return "bar %s" % w.get_slice(".", 0) if w.ends_with(".1.000") else w

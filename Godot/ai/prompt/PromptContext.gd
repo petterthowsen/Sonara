@@ -25,6 +25,8 @@ func _init() -> void:
 	register("devices", _devices)
 	register("clips", _clips)
 	register("markers", _markers)
+	register("tempo_changes", _tempo_changes)
+	register("key", _key)
 	register("active_clip", _active_clip)
 	register("date", _date)
 	register("user_instructions", _user_instructions)
@@ -197,6 +199,16 @@ func _markers() -> String:
 			break
 		bits.append(ListMarkersTool.describe_marker(p, m))
 	return ", ".join(bits)
+
+
+func _tempo_changes() -> String:
+	var p := _project()
+	return ListTempoChangesTool.summary(p, TABLE_CAP) if p else "?"
+
+
+func _key() -> String:
+	var p := _project()
+	return ListKeyChangesTool.summary(p, TABLE_CAP) if p else "?"
 
 
 func _clips() -> String:

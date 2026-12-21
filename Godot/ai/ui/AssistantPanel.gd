@@ -8,6 +8,7 @@ class_name AssistantPanel extends PanelContainer
 @onready var _model_lbl: Label = $Content/Meta/ModelLabel
 @onready var _meta: HBoxContainer = $Content/Meta
 @onready var _cancel_btn: Button = $Content/Meta/Cancel
+@onready var _mcp_status: Label = %McpStatus
 @onready var _empty: Label = $Content/Empty
 @onready var _transcript: ChatTranscript = $Content/Transcript
 @onready var _composer: ChatComposer = $Content/Composer
@@ -49,10 +50,17 @@ func _ready() -> void:
 		if not assistant.model_info_changed.is_connected(_refresh_usage):
 			assistant.model_info_changed.connect(_refresh_usage)
 		assistant.refresh_model_info()
+		var mcp: McpServer = assistant.get("mcp")
+		if mcp:
+			if not mcp.status_changed.is_connected(_refresh_mcp):
+				mcp.status_changed.connect(_refresh_mcp)
+			if not mcp.activity_changed.is_connected(_refresh_mcp):
+				mcp.activity_changed.connect(_refresh_mcp)
 	_transcript.exchange_requested.connect(_on_exchange_requested)
 	_setup_usage_label()
 	_setup_prompt_button()
 	_refresh()
+	_refresh_mcp()
 
 
 ## Autoload node, or null before it is registered.
@@ -162,6 +170,29 @@ func _refresh_usage() -> void:
 		"Cost: $%.4f" % float(u.cost),
 	]
 	_usage_lbl.tooltip_text = "\n".join(lines)
+
+
+## MCP indicator (spec 063, REQ-016): hidden while the server is off, "MCP" while it waits,
+## "MCP: <client>" for five minutes after a client's last request.
+func _refresh_mcp() -> void:
+	var assistant := _assistant()
+	var mcp: McpServer = assistant.get("mcp") if assistant else null
+	var running := mcp != null and mcp.is_running()
+	_mcp_status.visible = running
+	if not running:
+		return
+	var client := mcp.get_active_client()
+	_mcp_status.text = mcp_indicator_text(client)
+	var lines: PackedStringArray = ["MCP server: %s" % mcp.get_url()]
+	lines.append("Client: %s" % client if not client.is_empty() else "No client request in the last five minutes")
+	if not mcp.get_last_tool().is_empty():
+		lines.append("Last tool: %s" % mcp.get_last_tool())
+	_mcp_status.tooltip_text = "\n".join(lines)
+
+
+## Indicator text: "MCP" without an active client, else "MCP: <client>".
+static func mcp_indicator_text(client: String) -> String:
+	return "MCP" if client.is_empty() else "MCP: %s" % client
 
 
 ## Open the stored request/response record for one assistant round.

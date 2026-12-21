@@ -831,6 +831,23 @@ func _register_all_settings() -> void:
 		CATEGORY_AI,
 		"How many raw request/response JSON records to keep per conversation (next to the chat files) for the request viewer. 0 turns logging off. Each record holds the full request, so long chats use several MB."
 	)).sub("Debug").range(0, 2000, 50)
+	# --- AI / MCP server (spec 063) ---
+	_register(Setting.new(
+		"ai/mcp/enabled",
+		"Enable MCP Server",
+		Type.BOOL,
+		false,
+		CATEGORY_AI,
+		"Let MCP clients on this computer (such as Claude Code) use the assistant's tools on the open project over HTTP. Only connections from this machine are accepted. Works without an OpenRouter key."
+	)).sub("MCP Server").scene("res://ai/mcp/McpSettingControl.tscn")
+	_register(Setting.new(
+		"ai/mcp/port",
+		"MCP Server Port",
+		Type.INT,
+		7010,
+		CATEGORY_AI,
+		"Port the MCP server listens on, at http://127.0.0.1:<port>/mcp."
+	)).sub("MCP Server").range(1024, 65535, 1)
 
 	_register_shortcut_settings()
 

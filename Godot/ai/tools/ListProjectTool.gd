@@ -10,6 +10,10 @@ func get_description() -> String:
 	return "List the open project: name, tempo, time signature, PPQ, markers, tracks, and mixer channels (compact)."
 
 
+func is_read_only() -> bool:
+	return true
+
+
 func execute(_args: Dictionary) -> Dictionary:
 	var project = require_project()
 	if project is Dictionary:

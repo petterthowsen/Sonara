@@ -563,11 +563,13 @@ static func snap_note(start: int, length: int, ppq: int, total: int) -> Vector2i
 
 ## Render one track's notes (section-local ticks) into token bars per voice.
 ## notes: [{pitch, start, length, velocity}], keyswitches: [{name, at}].
-## ctx: {ppq, key (parsed key Dictionary)}. Returns {off_grid: bool, reason, voices: [Array of
-## PackedStringArray, one per bar]}.
+## ctx: {ppq, key (parsed key Dictionary), key_at? ([{at, key}] by section-local tick: each note is
+## spelled in the key in effect where it starts; `key` before the first)}. Returns {off_grid: bool,
+## reason, voices: [Array of PackedStringArray, one per bar]}.
 static func render_track(notes: Array, keyswitches: Array, plan: Array, ctx: Dictionary = {}) -> Dictionary:
 	var ppq := int(ctx.get("ppq", 960))
 	var key: Dictionary = ctx.get("key", {})
+	var key_at: Array = ctx.get("key_at", [])
 	var total := plan_length(plan)
 	# Snap and group into chords.
 	var chords := {}  # "start:length" -> {start, length, pitches, velocity}
@@ -608,7 +610,7 @@ static func render_track(notes: Array, keyswitches: Array, plan: Array, ctx: Dic
 	ks_sorted.sort_custom(func(a, b): return int(a.at) < int(b.at))
 	var out_voices: Array = []
 	for vi in voices.size():
-		var bars = _render_voice(voices[vi], ks_sorted if vi == 0 else [], plan, ppq, key)
+		var bars = _render_voice(voices[vi], ks_sorted if vi == 0 else [], plan, ppq, key, key_at)
 		if bars == null:
 			return {"off_grid": true, "reason": "durations that don't fit the 1/32 grid", "voices": []}
 		out_voices.append(bars)
@@ -616,7 +618,7 @@ static func render_track(notes: Array, keyswitches: Array, plan: Array, ctx: Dic
 
 
 ## Token strings per bar for one voice, or null when a span can't be written as note values.
-static func _render_voice(chords: Array, keyswitches: Array, plan: Array, ppq: int, key: Dictionary) -> Variant:
+static func _render_voice(chords: Array, keyswitches: Array, plan: Array, ppq: int, key: Dictionary, key_at: Array = []) -> Variant:
 	var bars: Array = []
 	for b in plan:
 		bars.append(PackedStringArray())
@@ -634,8 +636,9 @@ static func _render_voice(chords: Array, keyswitches: Array, plan: Array, ppq: i
 			bars[bi].append("ks:" + (name if not name.contains(" ") else "\"%s\"" % name))
 			ki += 1
 		var names := PackedStringArray()
+		var chord_key := key_at_tick(key_at, key, s)
 		for p in c.pitches:
-			names.append(pitch_text(int(p), key))
+			names.append(pitch_text(int(p), chord_key))
 		var head := names[0] if names.size() == 1 else "[%s]" % " ".join(names)
 		if not _emit_span(bars, s, int(c.length), plan, ppq, head, int(c.velocity), state, bool(c.get("held", false))):
 			return null
@@ -683,7 +686,18 @@ static func _emit_span(bars: Array, start: int, length: int, plan: Array, ppq: i
 	return true
 
 
-## `section bars 5-8   7/8   tempo 105   key Dmin`; mixed meters list their bars.
+## The key in effect at section-local `tick`: the last `key_at` entry at or before it, else `key`.
+static func key_at_tick(key_at: Array, key: Dictionary, tick: int) -> Dictionary:
+	var out := key
+	for k in key_at:
+		if int(k.at) > tick:
+			break
+		out = k.key
+	return out
+
+
+## `section bars 5-8   7/8   tempo 105   key Dmin`; mixed meters list their bars. ctx `tempo_text`
+## and `key_text` (phrases describing changes, see ReadSectionTool) win over `tempo` and `key_label`.
 static func header(plan: Array, ctx: Dictionary = {}) -> String:
 	if plan.is_empty():
 		return "section"
@@ -703,10 +717,14 @@ static func header(plan: Array, ctx: Dictionary = {}) -> String:
 			parts.append("%s (bars %d-%d)" % [r.sig, r.first, r.last] if r.first != r.last else "%s (bar %d)" % [r.sig, r.first])
 		bits.append(", ".join(parts))
 	var tempo := float(ctx.get("tempo", 0.0))
-	if tempo > 0.0:
+	if not str(ctx.get("tempo_text", "")).is_empty():
+		bits.append("tempo %s" % ctx.tempo_text)
+	elif tempo > 0.0:
 		bits.append("tempo %d" % int(round(tempo)))
 	var key_label := str(ctx.get("key_label", ""))
-	if not key_label.is_empty():
+	if not str(ctx.get("key_text", "")).is_empty():
+		bits.append("key %s" % ctx.key_text)
+	elif not key_label.is_empty():
 		bits.append("key %s" % key_label)
 	return "   ".join(bits)
 
