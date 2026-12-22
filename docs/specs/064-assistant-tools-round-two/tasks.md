@@ -64,7 +64,7 @@ Legend: `[ ]` open · `[x?]` implemented, not verified · `[x]` verified
 
 ## Live verification
 
-- [ ] **T-010** [REQ-all] With Sonara and an MCP client:
+- [x] **T-010** [REQ-all] With Sonara and an MCP client:
   1. Ask for a volume fade over four bars. Play it; one Ctrl+Z removes it.
   2. In a long project, `analyze` the last bars with and without `pre_roll_bars: 8`. The first
      shows progress or at least doesn't time out where it used to.
