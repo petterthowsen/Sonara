@@ -8,7 +8,7 @@ func get_name() -> String:
 
 
 func get_description() -> String:
-	return "List automation lanes: per track, each lane's parameter, point count and (up to 16) its points as [position, value] in real units. Omit track to list every track that has lanes."
+	return "List automation lanes: per track, each lane's parameter, point count and (up to 16) its points as [position, value] (plus \"step\" when the value holds) in real units, as write_automation takes them. Omit track to list every track that has lanes."
 
 
 func get_parameters() -> Dictionary:

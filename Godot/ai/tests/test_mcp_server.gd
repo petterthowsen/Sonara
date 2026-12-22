@@ -22,6 +22,8 @@ func run_tests() -> void:
 	_test_head_checks()
 	_test_status_and_config()
 	await _test_activity()
+	_test_streaming()
+	_test_hang_up_cancels()
 	await _test_setting_control()
 	await _test_panel_indicator()
 
@@ -94,6 +96,47 @@ func _test_activity() -> void:
 	_assert(server.get_active_client() == "claude-code", "a request without clientInfo keeps the name")
 	server.stop()
 	_assert(server.get_active_client() == "", "stopping clears the activity")
+	server.free()
+
+
+## A connection in the middle of a tool call. Its peer is not connected, so nothing is sent and
+## `out` keeps every byte.
+func _handling_connection(server: Node) -> Object:
+	var conn: Object = _server_script.Connection.new(StreamPeerTCP.new())
+	conn.state = _server_script.ConnState.HANDLING
+	conn.tool_call = load("res://ai/tools/ToolCall.gd").new()
+	server._connections.append(conn)
+	return conn
+
+
+func _test_streaming() -> void:
+	var http: GDScript = load("res://ai/mcp/McpHttp.gd")
+	var server: Node = _server_script.new()
+	var conn := _handling_connection(server)
+	_assert(conn.out.is_empty() and not conn.streaming, "nothing is sent before the first message")
+	server._send_message("{\"n\":1}", conn)
+	server._send_message("{\"n\":2}", conn)
+	var expected: PackedByteArray = http.stream_head()
+	expected.append_array(http.sse_event("{\"n\":1}"))
+	expected.append_array(http.sse_event("{\"n\":2}"))
+	_assert(conn.streaming and conn.out == expected, "one stream head, then the messages in order")
+	conn.state = _server_script.ConnState.WRITING
+	server._send_message("{\"n\":3}", conn)
+	_assert(conn.out == expected, "nothing follows the reply")
+	server.free()
+
+
+func _test_hang_up_cancels() -> void:
+	var server: Node = _server_script.new()
+	var gone := _handling_connection(server)
+	var other := _handling_connection(server)
+	server._poll_connection(gone)
+	_assert(gone.tool_call.is_cancelled() and gone.dropped and server.get_connection_count() == 1, "a closed connection cancels its call")
+	_assert(not other.tool_call.is_cancelled(), "other calls carry on")
+	server._send_message("{}", gone)
+	_assert(gone.out.is_empty(), "nothing more is written for it")
+	server.stop()
+	_assert(other.tool_call.is_cancelled() and server.get_connection_count() == 0, "stopping the server cancels the calls in progress")
 	server.free()
 
 

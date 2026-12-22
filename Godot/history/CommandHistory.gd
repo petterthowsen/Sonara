@@ -156,15 +156,22 @@ func clear() -> void:
 	history_changed.emit()
 
 
-## Mark the current undo depth as the last-saved state.
+## Mark the current undo depth as the last-saved state. When the open macro already holds changes,
+## no depth will match what was saved: the macro lands as one later step that also covers them.
 func mark_save_point() -> void:
-	save_point_index = _undo_stack.size()
+	save_point_index = -1 if _has_open_changes() else _undo_stack.size()
 	history_changed.emit()
 
 
-## True when undo depth matches the last save point (document is clean).
+## True when undo depth matches the last save point and the open macro, if any, has changed
+## nothing yet (document is clean).
 func is_at_save_point() -> bool:
-	return _undo_stack.size() == save_point_index
+	return _undo_stack.size() == save_point_index and not _has_open_changes()
+
+
+## True while a macro is being assembled and already holds commands.
+func _has_open_changes() -> bool:
+	return _active_macro != null and not _active_macro.commands.is_empty()
 
 
 ## Number of undoable entries.

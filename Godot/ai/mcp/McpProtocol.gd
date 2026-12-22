@@ -38,6 +38,9 @@ const INVALID_PARAMS := -32602
 const HEADER_MISMATCH := -32020
 const UNSUPPORTED_PROTOCOL_VERSION := -32022
 
+## Least time between two progress notifications of one call.
+const PROGRESS_INTERVAL_MSEC := 500
+
 const _BASE64_PREFIX := "=?base64?"
 const _BASE64_SUFFIX := "?="
 
@@ -47,6 +50,9 @@ var gate: ToolGate
 var extra_tools: Array = []
 ## Returns the connection instructions (String). Called for each initialize / discover.
 var guide: Callable
+
+## The `tools/call` requests being handled, waiting ones included: `{id, call: ToolCall}`.
+var _in_flight: Array[Dictionary] = []
 
 
 ## `registry` and `gate` are the built-in assistant's (`Assistant.registry`,
@@ -62,8 +68,10 @@ func _init(p_registry: ToolRegistry, p_gate: ToolGate, context: PromptContext = 
 
 ## Handle one POST body. `headers` uses lower-cased names (as McpHttp.parse gives them; other
 ## casing is lowered here). Returns `{status: int, body: String}`; `body` is JSON, or "" for
-## a `202`. Awaits the tool when the message is a `tools/call`.
-func handle(headers: Dictionary, body_text: String) -> Dictionary:
+## a `202`. Awaits the tool when the message is a `tools/call`; cancelling `call` keeps a waiting
+## tool from running and stops one that listens to it. `send` takes the JSON text of a message to
+## deliver before the reply (progress, when the client asked for it).
+func handle(headers: Dictionary, body_text: String, call: ToolCall = null, send: Callable = Callable()) -> Dictionary:
 	var started := Time.get_ticks_msec()
 	var h := {}
 	for key in headers:
@@ -95,7 +103,9 @@ func handle(headers: Dictionary, body_text: String) -> Dictionary:
 		return _finish(started, method, "", client_name, invalid)
 
 	if not has_id:
-		# Notifications (notifications/initialized, cancelled, …) need no action here.
+		# Other notifications (notifications/initialized, …) need no action.
+		if method == "notifications/cancelled":
+			_cancel_request(_clean_id(params.get("requestId")))
 		return _finish(started, method, "", client_name, {"status": 202, "body": ""})
 
 	match method:
@@ -116,7 +126,17 @@ func handle(headers: Dictionary, body_text: String) -> Dictionary:
 			if params.has("arguments") and not params.arguments is Dictionary:
 				return _finish(started, method, tool_name, client_name, _error_reply(200, id, INVALID_PARAMS, "Invalid params for tools/call: 'arguments' must be an object"))
 			var args: Dictionary = params.get("arguments", {})
-			var result: Dictionary = await _run_tool(tool, args)
+			if call == null:
+				call = ToolCall.new()
+			var entry := {"id": id, "call": call}
+			_in_flight.append(entry)
+			var on_progress := _progress_sender(h, meta, call, send)
+			if on_progress.is_valid():
+				call.progressed.connect(on_progress)
+			var result: Dictionary = await _run_tool(tool, args, call)
+			if on_progress.is_valid():
+				call.progressed.disconnect(on_progress)
+			_remove_in_flight(entry)
 			var call_result := _decorate({
 				"content": [{"type": "text", "text": AiTool.to_model_content(result)}],
 				"isError": not bool(result.get("ok", false)),
@@ -157,16 +177,65 @@ func _find_tool(tool_name: String) -> AiTool:
 	return null
 
 
-## Run one tool behind the gate, inside one undo macro. Never throws.
-func _run_tool(tool: AiTool, args: Dictionary) -> Dictionary:
+## Cancel the call in flight with this JSON-RPC id. There are no sessions, so two clients can use
+## the same id; then nothing is cancelled rather than perhaps the wrong call.
+func _cancel_request(id: Variant) -> void:
+	var matches := _in_flight.filter(func(e: Dictionary) -> bool: return typeof(e.id) == typeof(id) and e.id == id)
+	if matches.size() == 1:
+		matches[0].call.cancel()
+
+
+## Remove by identity: two entries can hold equal values.
+func _remove_in_flight(entry: Dictionary) -> void:
+	for i in _in_flight.size():
+		if is_same(_in_flight[i], entry):
+			_in_flight.remove_at(i)
+			return
+
+
+## Handler for `call.progressed` that passes `notifications/progress` messages to `send`, or an
+## invalid Callable when the client did not ask for progress or cannot take a stream.
+func _progress_sender(h: Dictionary, meta: Variant, call: ToolCall, send: Callable) -> Callable:
+	var token: Variant = _clean_id(meta.get("progressToken")) if meta is Dictionary else null
+	if not (token is String or token is int or token is float):
+		return Callable()
+	if not send.is_valid() or not _accepts_stream(str(h.get("accept", ""))):
+		return Callable()
+	var last := {"fraction": -1.0, "msec": 0}
+	return func(fraction: float, message: String) -> void:
+		var now := Time.get_ticks_msec()
+		if call.is_cancelled() or fraction <= last.fraction:
+			return
+		if last.fraction >= 0.0 and now - last.msec < PROGRESS_INTERVAL_MSEC:
+			return
+		last.fraction = fraction
+		last.msec = now
+		send.call(JSON.stringify({"jsonrpc": "2.0", "method": "notifications/progress", "params": {
+			"progressToken": token, "progress": fraction, "total": 1, "message": message}}))
+
+
+static func _accepts_stream(accept: String) -> bool:
+	for part in accept.split(","):
+		if part.get_slice(";", 0).strip_edges().to_lower() == "text/event-stream":
+			return true
+	return false
+
+
+## Run one tool behind the gate, inside one undo macro. A call cancelled while it waited for the
+## gate does not run. Never throws.
+func _run_tool(tool: AiTool, args: Dictionary, call: ToolCall) -> Dictionary:
 	if gate:
 		await gate.acquire()
+	if call.is_cancelled():
+		if gate:
+			gate.release()
+		return AiTool.fail("Cancelled before it ran; nothing was changed")
 	var hist := HistoryUtil.history()
 	if hist:
 		hist.begin_macro(MACRO_LABEL)
 	var result
 	if registry and registry.get_tool(tool.get_name()) == tool:
-		result = await registry.execute(tool.get_name(), args)
+		result = await registry.execute(tool.get_name(), args, call)
 	else:
 		result = await tool.execute(args)
 	if hist:

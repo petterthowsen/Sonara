@@ -6,6 +6,21 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The assistant (and MCP clients) can write automation (#101): fades, sweeps, swells and gates on volume, pan, sends, CCs and device parameters, in real units over a bar range. The lane is created if it is missing, points outside the range are kept, and each write is one undo step. Automation positions the assistant reads now follow time signature changes, like the ruler.
+- `analyze` can render from a few bars before the range instead of from the start of the song (`pre_roll_bars`), which makes it much faster late in a long song. The result then says that notes held since before that point are missing.
+- MCP clients that ask for progress get it while an analysis renders.
+- The assistant (and MCP clients) can see which file the project is in, whether it has unsaved changes, and whether it is a new project or one opened from the startup project.
+- The assistant (and MCP clients) can save the project under a new name in the projects folder (`save_project_as`). Sonara continues in the new file and the previous one keeps its last saved content. A name that is already taken is refused, so nothing is overwritten.
+- The assistant (and MCP clients) can play from a bar, move the playhead and stop playback (`transport`), so you can ask it to cue a passage for you.
+- `set_mixer` can change several channels in one call as one undo step, so a rebalance takes one Ctrl+Z. If any of the changes is invalid, none are made.
+
+### Fixed
+
+- An analysis stops when the MCP client gives up or disconnects, or when you press Stop in the assistant. It used to render to the end with retries queued behind it. A call the client gave up on while it waited its turn no longer runs.
+- A single edit by the assistant or an MCP client on a saved project now counts as an unsaved change. Before, quitting discarded it without asking. The same applied to a single click on mute, solo and similar buttons.
+
 ## [0.4.0-beta.1] - 2026-12-21
 
 ### Added

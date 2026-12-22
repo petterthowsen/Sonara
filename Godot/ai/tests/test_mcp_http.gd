@@ -18,6 +18,7 @@ func run_tests() -> void:
 	_test_header_case()
 	_test_limits_and_errors()
 	_test_response()
+	_test_event_stream()
 	_test_host_and_origin()
 
 
@@ -97,6 +98,14 @@ func _test_response() -> void:
 	_assert(empty.begins_with("HTTP/1.1 202 Accepted\r\n") and empty.contains("Content-Length: 0\r\n") and empty.ends_with("\r\n\r\n"), "202 has no body")
 	var allow := (_http.response(405, {"Allow": "POST"}) as PackedByteArray).get_string_from_utf8()
 	_assert(allow.begins_with("HTTP/1.1 405 Method Not Allowed\r\n") and allow.contains("Allow: POST\r\n"), "405 with Allow")
+
+
+func _test_event_stream() -> void:
+	var head: String = (_http.stream_head() as PackedByteArray).get_string_from_utf8()
+	_assert(head == "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+		"the stream head has no Content-Length and ends with a blank line: %s" % head.c_escape())
+	_assert((_http.sse_event("{\"a\":\"ä\"}") as PackedByteArray).get_string_from_utf8() == "data: {\"a\":\"ä\"}\n\n", "one event is a data line and a blank line, in UTF-8")
+	_assert((_http.sse_event("{\n}") as PackedByteArray).get_string_from_utf8() == "data: {\ndata: }\n\n", "a line break becomes a second data line")
 
 
 func _test_host_and_origin() -> void:

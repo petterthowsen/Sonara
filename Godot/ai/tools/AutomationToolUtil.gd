@@ -131,7 +131,8 @@ static func new_lane(track: Track, target: AutomationTarget) -> AutomationLane:
 	return lane
 
 
-## `{param, points, bypassed?, values | range}` for one lane, in real units.
+## `{param, points, bypassed?, values | range}` for one lane, in real units, as
+## `write_automation` takes them. `values` items are `[position, value]`, plus `"step"` for a hold.
 static func describe_lane(track: Track, lane: AutomationLane) -> Dictionary:
 	var channel := track.get_linked_channel()
 	var project := track.get_project_ref()
@@ -143,12 +144,106 @@ static func describe_lane(track: Track, lane: AutomationLane) -> Dictionary:
 	if lane.points.size() <= 16:
 		var values: Array = []
 		for p in lane.points:
-			values.append([_bbt(project, p.tick), lane.target.format_value(channel, p.value)])
+			var item := [ScoreSection.where(project, p.tick), format_value(lane.target, channel, p.value)]
+			if p.curve == AutomationPoint.CurveType.STEP:
+				item.append("step")
+			values.append(item)
 		row["values"] = values
 	else:
-		row["range"] = [_bbt(project, lane.points[0].tick), _bbt(project, lane.points[-1].tick)]
+		row["range"] = [ScoreSection.where(project, lane.points[0].tick), ScoreSection.where(project, lane.points[-1].tick)]
 	return row
 
 
-static func _bbt(project: Project, ticks: int) -> String:
-	return ClipTextTime.format_bbt(ticks, project.ppq, project.time_numerator, project.time_denominator)
+
+# --- Values -----------------------------------------------------------------------------------
+
+## A listed value reads back to the same point when it lands this close (normalized).
+const VALUE_TOLERANCE := 0.00001
+
+
+## A tool value for `target` as `{normalized}`, or `{error}`. Takes real units (dB clamped to
+## -60..12, pan -1..1, CC 0..127, a device parameter as in `set_device_params`) and the text
+## `format_value` prints, such as `-6.0 dB`, `L20` or `1.50 s`.
+static func to_normalized(target: AutomationTarget, channel: Channel, value: Variant) -> Dictionary:
+	var text := str(value).strip_edges()
+	var is_number := value is float or value is int or (value is String and text.is_valid_float())
+	var number := text.to_float() if value is String else (float(value) if is_number else 0.0)
+	match target.kind:
+		AutomationTarget.Kind.CHANNEL_VOLUME, AutomationTarget.Kind.SEND_AMOUNT:
+			if is_number:
+				return {"normalized": AutomationTarget.db_to_normalized(number)}
+			var n := target.parse_edit_text(channel, text)
+			return {"error": "'%s' is not a dB value" % text} if is_nan(n) else {"normalized": n}
+		AutomationTarget.Kind.CHANNEL_PAN:
+			if not is_number:
+				# `C`, or a side and percent. A bare number is -1..1, not the percent the value editor takes.
+				var side := text.to_upper().left(1)
+				var percent := text.substr(1).strip_edges()
+				if text.to_upper() == "C":
+					number = 0.0
+				elif side in ["L", "R"] and percent.is_valid_float() and percent.to_float() >= 0.0:
+					number = percent.to_float() / (-100.0 if side == "L" else 100.0)
+				else:
+					return {"error": "'%s' is not a pan position (-1 to 1)" % text}
+			if absf(number) > 1.0:
+				return {"error": "pan must be -1 to 1 (got %s)" % text}
+			return {"normalized": AutomationTarget.pan_to_normalized(number)}
+		AutomationTarget.Kind.MIDI_CC:
+			if not is_number or number < 0.0 or number > 127.0:
+				return {"error": "CC values are 0 to 127 (got %s)" % text}
+			return {"normalized": number / 127.0}
+		AutomationTarget.Kind.DEVICE_PARAM:
+			var param := _device_param(target, channel)
+			if param == null:
+				return {"error": "the device parameter no longer exists"}
+			var parsed := DeviceToolUtil.parse_param_value(param, value)
+			if parsed.ok:
+				return {"normalized": float(parsed.normalized)}
+			# Text with a unit. A `display_curve` maps the value to other numbers than the
+			# parameter's own, so its text can't be read back.
+			if value is String and param.param_type == "float":
+				var real := param.parse_edit_text(text) if param.display_curve.is_empty() else NAN
+				if not is_nan(real):
+					return {"normalized": param.value_to_normalized(real)}
+				return {"error": "'%s' is not a value of %s (%s to %s, as in get_device)" % [text, param.name, param.min_value, param.max_value]}
+			return {"error": str(parsed.error)}
+	return {"error": "this parameter can't be written"}
+
+
+## `normalized` in real units as `to_normalized` reads it: the control's own text where that is
+## exact enough, else the plain number with the decimals it needs (always for CC, 0..127).
+static func format_value(target: AutomationTarget, channel: Channel, normalized: float) -> String:
+	var text := target.format_value(channel, normalized)
+	var real: float
+	var suffix := ""
+	match target.kind:
+		AutomationTarget.Kind.CHANNEL_VOLUME, AutomationTarget.Kind.SEND_AMOUNT:
+			real = AutomationTarget.normalized_to_db(normalized)
+			suffix = " dB"
+		AutomationTarget.Kind.CHANNEL_PAN:
+			real = AutomationTarget.normalized_to_pan(normalized)
+		AutomationTarget.Kind.MIDI_CC:
+			real = normalized * 127.0
+			text = str(roundi(real))
+		AutomationTarget.Kind.DEVICE_PARAM:
+			var param := _device_param(target, channel)
+			if param == null or param.param_type != "float":
+				return text
+			real = param.normalized_to_value(normalized)
+		_:
+			return text
+	var decimals := 2
+	while not _reads_as(target, channel, text, normalized) and decimals <= 8:
+		text = String.num(real, decimals) + suffix
+		decimals += 1
+	return text
+
+
+static func _reads_as(target: AutomationTarget, channel: Channel, text: String, normalized: float) -> bool:
+	var back := to_normalized(target, channel, text)
+	return back.has("normalized") and absf(back.normalized - normalized) <= VALUE_TOLERANCE
+
+
+static func _device_param(target: AutomationTarget, channel: Channel) -> DeviceParameter:
+	var inst: DeviceInstance = target.resolve(channel)
+	return inst.get_parameter(target.param_id) if inst else null

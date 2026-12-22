@@ -33,6 +33,8 @@ var mcp: McpServer
 
 var _busy: bool = false
 var _cancel: bool = false
+## The tool call running in the current batch; cancel() cancels it.
+var _tool_call: ToolCall = null
 var _wait_msg: ChatTypes.ORChatMessage = null
 var _wait_err: ChatTypes.ORChatError = null
 var _wait_cancelled: bool = false
@@ -213,13 +215,15 @@ func send_user(text: String, parts: Array = [], context: Array = []) -> void:
 	await _run_turn()
 
 
-## Stop the in-flight stream; leftover tools are not executed.
+## Stop the in-flight stream and a running analysis; leftover tools are not executed.
 func cancel() -> void:
 	if not _busy:
 		return
 	_cancel = true
 	if client:
 		client.cancel()
+	if _tool_call:
+		_tool_call.cancel()
 
 
 func _wire_editor() -> void:
@@ -313,7 +317,9 @@ func _run_turn() -> void:
 			if not tc is ChatTypes.ORToolCall:
 				continue
 			tool_started.emit(tc.name, tc.arguments)
-			var result: Dictionary = await registry.execute(tc.name, tc.arguments)
+			_tool_call = ToolCall.new()
+			var result: Dictionary = await registry.execute(tc.name, tc.arguments, _tool_call)
+			_tool_call = null
 			tool_finished.emit(tc.name, result)
 			var tool_msg := ChatTypes.ORChatMessage.tool_result(tc.id, AiTool.to_model_content(result))
 			conv.messages.append(tool_msg)

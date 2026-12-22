@@ -57,6 +57,24 @@ which many clients still send.
 - Responses are single JSON bodies: no streaming and no progress notifications. A long `analyze`
   holds the request open until it finishes, so a client's request timeout must allow several
   seconds.
+  (Amended below.)
 - MCP calls and built-in assistant batches wait for each other through the gate.
 - Any local process or user can use the server while it is enabled. Turning it on is the user's
   choice.
+
+## Amendment 2026-12-21 — progress and cancel (spec 064)
+
+A long `analyze` outlived clients' request timeouts, and the render carried on with retries queued
+behind it. Two statements above no longer hold:
+
+- **Responses can be event streams.** When a client asks for progress (`_meta.progressToken`) and
+  accepts `text/event-stream`, and the tool reports progress, the response is a stream of
+  `notifications/progress` events ending with the reply. Every other call still gets a single JSON
+  body. Rejected: a stream for every call, which changes working behaviour for no gain.
+- **A client that gives up cancels its call**, by closing the connection or with
+  `notifications/cancelled`. A call still waiting for the gate then never runs, and a running
+  `analyze` stops. Any other tool that has started finishes, so no edit is left half done. The
+  2025-11-25 revision says a disconnect should not mean cancel, but that is for resumable streams;
+  here nobody could receive the result.
+
+A client that ignores progress can still time out on a long render; `pre_roll_bars` shortens it.

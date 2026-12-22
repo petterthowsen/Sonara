@@ -1,8 +1,10 @@
 # McpServer.gd
 # The MCP server's socket layer (spec 063): a child node of the Assistant autoload that listens
 # on 127.0.0.1 with TCPServer, reads one HTTP request per connection (McpHttp), hands the POST
-# body to McpProtocol and writes the reply, then closes the connection. Polls in _process only
-# while running. Follows the `ai/mcp/*` settings and never listens in test mode (REQ-018).
+# body to McpProtocol and writes the reply, then closes the connection. A tool call that reports
+# progress answers with a server-sent event stream instead of one JSON body (spec 064), and a client
+# that hangs up cancels its call. Polls in _process only while running. Follows the `ai/mcp/*`
+# settings and never listens in test mode (REQ-018).
 class_name McpServer extends Node
 
 ## Running state, address or last start error changed.
@@ -35,8 +37,13 @@ class Connection extends RefCounted:
 	var opened_msec := 0
 	var state := ConnState.READING
 	var head_checked := false
+	## Bytes to send, in order; `out_pos` of them are out already.
 	var out := PackedByteArray()
 	var out_pos := 0
+	## The request's tool call, while HANDLING.
+	var tool_call: ToolCall = null
+	## The event stream head is in `out`; messages follow as events.
+	var streaming := false
 	## Peer gone, or the server stopped, while the request was being handled.
 	var dropped := false
 
@@ -110,8 +117,8 @@ func start() -> Error:
 	return OK
 
 
-## Stop listening and close every open connection. Tool calls in progress finish; their
-## results are dropped.
+## Stop listening and close every open connection, cancelling their tool calls. A project edit in
+## progress finishes; its result is dropped.
 func stop() -> void:
 	var was_running := is_running()
 	_close_listener()
@@ -225,9 +232,11 @@ func _poll_connection(conn: Connection) -> void:
 				_respond(conn, 408)
 		ConnState.HANDLING:
 			if not connected:
-				# Let the tool finish; its result is dropped (design: no cancel on hang-up).
-				conn.dropped = true
-				_connections.erase(conn)
+				_abandon(conn)
+				return
+			# poll() notices a closed connection only when nothing is left to read.
+			_discard_input(conn)
+			_send_pending(conn)
 		ConnState.WRITING:
 			if not connected:
 				_close(conn)
@@ -288,15 +297,33 @@ func _check_head(parsed: Dictionary) -> Dictionary:
 ## Run one request through the protocol (awaits tool calls), then queue the response.
 func _serve(conn: Connection, headers: Dictionary, body: String) -> void:
 	conn.state = ConnState.HANDLING
-	var reply: Dictionary = await protocol.handle(headers, body)
+	conn.tool_call = ToolCall.new()
+	var reply: Dictionary = await protocol.handle(headers, body, conn.tool_call, _send_message.bind(conn))
+	conn.tool_call = null
 	if conn.dropped or not _connections.has(conn):
 		conn.peer.disconnect_from_host()
 		return
 	var reply_body := str(reply.get("body", ""))
+	if conn.streaming:
+		conn.out.append_array(McpHttp.sse_event(reply_body))
+		conn.state = ConnState.WRITING
+		_write(conn)
+		return
 	var reply_headers := {}
 	if not reply_body.is_empty():
 		reply_headers["Content-Type"] = "application/json"
 	_respond(conn, int(reply.get("status", 500)), reply_headers, reply_body)
+
+
+## Send a message ahead of the reply. The first one turns the response into an event stream.
+func _send_message(json: String, conn: Connection) -> void:
+	if conn.dropped or conn.state != ConnState.HANDLING:
+		return
+	if not conn.streaming:
+		conn.streaming = true
+		conn.out.append_array(McpHttp.stream_head())
+	conn.out.append_array(McpHttp.sse_event(json))
+	_send_pending(conn)
 
 
 func _respond(conn: Connection, status: int, headers: Dictionary = {}, body: String = "") -> void:
@@ -308,18 +335,40 @@ func _respond(conn: Connection, status: int, headers: Dictionary = {}, body: Str
 
 ## Send what the socket takes now; close once the whole response is out.
 func _write(conn: Connection) -> void:
-	if conn.out_pos < conn.out.size():
-		var sent: Array = conn.peer.put_partial_data(conn.out.slice(conn.out_pos))
-		if sent[0] != OK and sent[0] != ERR_BUSY:
-			_close(conn)
-			return
-		conn.out_pos += int(sent[1])
-	if conn.out_pos >= conn.out.size():
-		# Read whatever the client still sent, so closing does not reset the connection.
-		var extra := conn.peer.get_available_bytes()
-		if extra > 0:
-			conn.peer.get_partial_data(extra)
+	if not _send_pending(conn):
 		_close(conn)
+	elif conn.out_pos >= conn.out.size():
+		# Read whatever the client still sent, so closing does not reset the connection.
+		_discard_input(conn)
+		_close(conn)
+
+
+## Send as much of `out` as the socket takes now. False when the connection is broken; poll()
+## reports that too, so a connection still being handled is dropped on the next frame.
+func _send_pending(conn: Connection) -> bool:
+	if conn.out_pos >= conn.out.size():
+		return true
+	var sent: Array = conn.peer.put_partial_data(conn.out.slice(conn.out_pos))
+	if sent[0] != OK and sent[0] != ERR_BUSY:
+		return false
+	conn.out_pos += int(sent[1])
+	return true
+
+
+func _discard_input(conn: Connection) -> void:
+	var available := conn.peer.get_available_bytes()
+	if available > 0:
+		conn.peer.get_partial_data(available)
+
+
+## The client is gone, or the server stops, while the request is being handled: cancel the call.
+func _abandon(conn: Connection) -> void:
+	conn.dropped = true
+	conn.peer.disconnect_from_host()
+	_connections.erase(conn)
+	logger.info("MCP connection closed before the reply; cancelling its call")
+	if conn.tool_call:
+		conn.tool_call.cancel()
 
 
 func _close(conn: Connection) -> void:
@@ -328,9 +377,9 @@ func _close(conn: Connection) -> void:
 
 
 func _close_listener() -> void:
-	for conn in _connections:
+	for conn in _connections.duplicate():
 		if conn.state == ConnState.HANDLING:
-			conn.dropped = true
+			_abandon(conn)
 		else:
 			conn.peer.disconnect_from_host()
 	_connections.clear()

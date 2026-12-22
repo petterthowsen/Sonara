@@ -19,7 +19,7 @@ func get_name() -> String:
 
 func get_description() -> String:
 	return (
-		"Overview of the project open in Sonara: name, tempo, time signature, markers, playhead, selected range, "
+		"Overview of the project open in Sonara: name, file and whether it has unsaved changes, tempo, time signature, markers, playhead, selected range, "
 		+ "tracks, clips, mixer, devices on the focused channel, and what the user has selected (tracks, range, clips, "
 		+ "channels). Call it at the start of a task and when the user says \"this\" or \"the selection\"."
 	)

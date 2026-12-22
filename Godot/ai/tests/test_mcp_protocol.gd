@@ -75,6 +75,10 @@ func run_tests() -> void:
 	await _test_bad_requests()
 	await _test_one_undo_step_per_call()
 	await _test_waits_for_gate()
+	await _test_cancelled_while_waiting()
+	await _test_cancel_notification()
+	await _test_started_edit_finishes()
+	await _test_progress()
 	await _test_legacy_handshake()
 	await _test_modern_discover()
 	await _test_modern_validation()
@@ -284,6 +288,155 @@ func _test_waits_for_gate() -> void:
 		frames += 1
 	_assert(state.done, "the call runs once the gate is released")
 	_assert(not _gate.is_held(), "the call releases the gate")
+
+
+## Start a legacy tools/call without waiting. Returns `{call, reply, sent}`, filled as it goes.
+func _start_call(tool_name: String, args: Dictionary, id: Variant, headers: Dictionary = {}, token: Variant = null, with_send: bool = true) -> Dictionary:
+	var s := {"call": load("res://ai/tools/ToolCall.gd").new(), "reply": {}, "sent": []}
+	var params := {"name": tool_name, "arguments": args}
+	if token != null:
+		params["_meta"] = {"progressToken": token}
+	var body := JSON.stringify({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params})
+	var send := func(json: String) -> void: s.sent.append(json)
+	var run := func() -> void:
+		s.reply = await _protocol.handle(headers, body, s.call, send if with_send else Callable())
+	run.call()
+	return s
+
+
+func _finish_calls(calls: Array) -> void:
+	for i in 60:
+		if calls.all(func(c): return not c.reply.is_empty()):
+			return
+		await process_frame
+	_assert(false, "every call is answered")
+
+
+func _has_track(project: Object, track_name: String) -> bool:
+	return project.tracks.any(func(t) -> bool: return t.name == track_name)
+
+
+func _test_cancelled_while_waiting() -> void:
+	var s := _setup_project()
+	var undo_before: int = s.editor.history.undo_count()
+	await _gate.acquire()
+	var given_up := _start_call("create_track", {"name": "Ghost", "type": "instrument"}, 1)
+	var kept := _start_call("rename_track", {"track": "Lead", "new_name": "Kept"}, 2)
+	given_up.call.cancel()
+	_gate.release()
+	await _finish_calls([given_up, kept])
+	_assert(not _has_track(s.project, "Ghost") and str(given_up.reply.body).contains("\"isError\":true"), "a call cancelled in the queue does not run")
+	_assert(_has_track(s.project, "Kept"), "the call behind it runs")
+	_assert(s.editor.history.undo_count() == undo_before + 1 and s.editor.history._macro_depth == 0, "only the call that ran adds an undo step")
+	_assert(not _gate.is_held() and _gate.waiting_count() == 0 and _protocol._in_flight.is_empty(), "the gate is free and nothing is in flight")
+
+
+func _test_cancel_notification() -> void:
+	_setup_project()
+	await _gate.acquire()
+	var a := _start_call("list_tracks", {}, 1)
+	var b := _start_call("list_tracks", {}, "1")
+	var c := _start_call("list_tracks", {}, 5)
+	var d := _start_call("list_tracks", {}, 5)
+	for id in [99, 5, null, {}]:
+		var ignored := await _legacy("notifications/cancelled", {"requestId": id}, null)
+		_assert(ignored.status == 202 and ignored.body == "", "requestId %s is answered with 202" % str(id))
+	await _legacy("notifications/cancelled", {}, null)
+	_assert(not [a, b, c, d].any(func(s): return s.call.is_cancelled()), "unknown, ambiguous and missing ids cancel nothing")
+	await _legacy("notifications/cancelled", {"requestId": 1, "reason": "timeout"}, null)
+	_assert(a.call.is_cancelled() and not b.call.is_cancelled(), "the number 1 is not the string \"1\"")
+	await _legacy("notifications/cancelled", {"requestId": "1"}, null)
+	_assert(b.call.is_cancelled(), "a string id cancels its call")
+	_gate.release()
+	await _finish_calls([a, b, c, d])
+	_assert(str(c.reply.body).contains("\"isError\":false") and not _gate.is_held(), "the others are answered and the gate is free")
+	await _legacy("notifications/cancelled", {"requestId": 1}, null)
+	_assert(_protocol._in_flight.is_empty(), "a late cancel is ignored")
+
+
+## A tool under test control: reports what it is told to and returns on `finish`.
+func _probe_tool() -> Object:
+	var script := GDScript.new()
+	script.source_code = """extends "res://ai/tools/AiTool.gd"
+signal finish
+var runs := 0
+func get_name() -> String: return "probe"
+func execute(_args: Dictionary) -> Dictionary:
+	runs += 1
+	await finish
+	return ok_text("done")
+"""
+	_assert(script.reload() == OK, "the probe tool compiles")
+	return script.new()
+
+
+func _test_started_edit_finishes() -> void:
+	_setup_project()
+	var probe := _probe_tool()
+	_registry.register(probe)
+	var s := _start_call("probe", {}, 1)
+	s.call.cancel()
+	_assert(probe.runs == 1 and s.reply.is_empty() and _gate.is_held(), "a tool that has started is not interrupted")
+	probe.finish.emit()
+	await _finish_calls([s])
+	_assert(str(s.reply.body).contains("done") and not _gate.is_held() and probe.tool_call == null, "it finishes and frees the gate")
+	_registry._tools.erase("probe")
+
+
+## Real time; a SceneTree timer runs ahead of it when headless frames are slow.
+func _wait_msec(msec: int) -> void:
+	var until := Time.get_ticks_msec() + msec
+	while Time.get_ticks_msec() < until:
+		await process_frame
+
+
+func _test_progress() -> void:
+	_setup_project()
+	var probe := _probe_tool()
+	_registry.register(probe)
+	var accept := {"Accept": "application/json, Text/Event-Stream;q=0.9"}
+	var s := _start_call("probe", {}, 1, accept, 5)
+	s.call.report_progress(0.0, "Rendering, 0%")
+	s.call.report_progress(0.2, "too soon")
+	_assert(s.sent.size() == 1, "progress is limited to about two a second")
+	await _wait_msec(520)
+	s.call.report_progress(0.0, "no progress")
+	s.call.report_progress(0.4, "Rendering, 40%")
+	await _wait_msec(520)
+	s.call.report_progress(0.4, "no progress")
+	s.call.report_progress(0.3, "backwards")
+	_assert(s.sent.size() == 2, "progress only goes up")
+	var last = JSON.parse_string(s.sent[-1])
+	_assert(last == {"jsonrpc": "2.0", "method": "notifications/progress", "params": {
+		"progressToken": 5.0, "progress": 0.4, "total": 1.0, "message": "Rendering, 40%"}}, "the notification: %s" % s.sent[-1])
+	_assert(s.sent[-1].contains("\"progressToken\":5,"), "an integer token stays an integer")
+	s.call.cancel()
+	s.call.report_progress(0.9, "after cancel")
+	_assert(s.sent.size() == 2, "nothing is sent after a cancel")
+	probe.finish.emit()
+	await _finish_calls([s])
+	_assert(s.call.progressed.get_connections().is_empty(), "nothing stays connected to the call")
+
+	var text := _start_call("probe", {}, 1, accept, "tok")
+	text.call.report_progress(0.0, "x")
+	probe.finish.emit()
+	await _finish_calls([text])
+	_assert(text.sent.size() == 1 and text.sent[0].contains("\"progressToken\":\"tok\""), "a string token is echoed")
+
+	var quiet := {
+		"no token": [accept, null, true],
+		"a token that is not a string or number": [accept, true, true],
+		"no text/event-stream in Accept": [{"Accept": "application/json"}, 5, true],
+		"no Accept": [{}, 5, true],
+		"no way to send": [accept, 5, false],
+	}
+	for what in quiet:
+		var q: Dictionary = _start_call("probe", {}, 1, quiet[what][0], quiet[what][1], quiet[what][2])
+		q.call.report_progress(0.5, "x")
+		probe.finish.emit()
+		await _finish_calls([q])
+		_assert(q.sent.is_empty() and q.reply.status == 200, "%s: no progress" % what)
+	_registry._tools.erase("probe")
 
 
 func _test_legacy_handshake() -> void:

@@ -12,6 +12,9 @@ const PREFACE := (
 )
 ## Variable the guide keeps; every other `{variable}` in it is blanked.
 const KEPT_VARIABLE := "user_instructions"
+## Variable and line the overview always has: a user's own template may predate them (spec 064).
+const FILE_VARIABLE := "project_file"
+const FILE_LINE := "- File: {project_file}"
 
 
 ## Connection instructions: the preface, then the template's guide part with
@@ -28,10 +31,17 @@ static func instructions(context: PromptContext, template: String = "") -> Strin
 
 
 ## Project overview: the template's project part rendered like the built-in assistant's
-## system prompt, then a `## Selection:` list with the chat composer's selection lines.
+## system prompt (with the file line added when the template lacks it), then a `## Selection:`
+## list with the chat composer's selection lines.
 static func project_overview(context: PromptContext, editor: Editor, template: String = "") -> String:
 	var text := template if not template.is_empty() else PromptTemplate.load_text()
 	var project_part: String = PromptTemplate.split(text).project
+	if not PromptTemplate.referenced_names(project_part).has(FILE_VARIABLE):
+		# Right under the `# Project` heading, the one line split() guarantees.
+		var heading_end := project_part.find("\n")
+		if heading_end < 0:
+			heading_end = project_part.length()
+		project_part = project_part.insert(heading_end, "\n\n" + FILE_LINE)
 	var values := {}
 	for name in PromptTemplate.referenced_names(project_part):
 		if context and context.has_variable(name):

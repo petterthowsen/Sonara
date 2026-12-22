@@ -63,6 +63,11 @@ func run_tests() -> void:
 	_test_masking_and_silent_channels()
 	_test_roots()
 	await _test_execute_round_trip()
+	_test_pre_roll()
+	await _test_caveat_line()
+	await _test_cancel()
+	await _test_progress()
+	await _test_assistant_stop()
 
 
 # ---- fixtures ------------------------------------------------------------------------------
@@ -291,3 +296,190 @@ func _test_execute_round_trip() -> void:
 	out = await tool.execute({"start": "5", "end": "7"})
 	_assert(not out.ok and "already running" in out.error, "refuses while another render runs")
 	service.queue_free()
+
+
+func _test_pre_roll() -> void:
+	var p := _project()
+	var plan: Dictionary = _Tool.plan_request(p, {"start": "21", "end": "25", "pre_roll_bars": 8.0})
+	_assert(plan.options.pre_roll_ticks == 8 * 3840, "pre-roll bars become ticks before the start")
+	_assert("bar 13," in plan.caveat and "held" in plan.caveat, "the caveat names the bar rendering began at: %s" % plan.caveat)
+	plan = _Tool.plan_request(p, {"start": "21.3.000", "end": "25", "pre_roll_bars": 4})
+	_assert(plan.options.pre_roll_ticks == 4 * 3840 + 2 * 960, "bars count back from the bar containing the start")
+	plan = _Tool.plan_request(p, {"start": "21.3.000", "end": "25", "pre_roll_bars": 0})
+	_assert(plan.options.pre_roll_ticks == 0 and "21.3.000" in plan.caveat, "0 bars renders from exactly the start: %s" % plan.caveat)
+	for args in [{"start": "5", "end": "7", "pre_roll_bars": 4}, {"start": "5", "end": "7", "pre_roll_bars": 100}, {"start": "1", "end": "7", "pre_roll_bars": 0}, {"start": "21", "end": "25"}]:
+		plan = _Tool.plan_request(p, args)
+		_assert(plan.options.pre_roll_ticks == -1 and plan.caveat == "", "from the song start, no caveat: %s" % args)
+	for bad in [-1, 1.5, "x", true, []]:
+		_assert(_Tool.plan_request(p, {"start": "21", "end": "25", "pre_roll_bars": bad}).has("error"), "pre_roll_bars %s is refused" % str(bad))
+	# 3/4 from bar 3: bars 1-2 are 3840 ticks, later bars 2880.
+	p.time_signature_map.add_change(3, 3, 4)
+	plan = _Tool.plan_request(p, {"start": "5", "end": "7", "pre_roll_bars": 3})
+	_assert(plan.options.pre_roll_ticks == 2 * 2880 + 3840, "bars before a time signature change keep their own length")
+
+
+## An engine-less service and the tool using it. The mock answers only through `on_analyze`.
+func _tool_setup() -> Dictionary:
+	_project()
+	var mock := MockTransport.new()
+	var service = _RS.new()
+	service.transport = mock
+	root.add_child(service)
+	var tool = _Tool.new()
+	tool.render_service = service
+	tool.result_dir = OS.get_cache_dir().path_join("sonara_analyze_test")
+	return {"mock": mock, "service": service, "tool": tool, "call": load("res://ai/tools/ToolCall.gd").new(), "out": {}}
+
+
+## Start `execute` without waiting; the result lands in `s.out`.
+func _start(s: Dictionary) -> void:
+	s.out = await s.tool.execute({"start": "21", "end": "23", "pre_roll_bars": 4})
+
+
+func _sent(mock: MockTransport, address: String) -> Array:
+	return mock.sent.filter(func(m): return m.address == address)
+
+
+func _assert_detached(s: Dictionary, what: String) -> void:
+	_assert(s.call.cancelled.get_connections().is_empty() and s.service.job_started.get_connections().is_empty()
+		and s.service.progress_changed.get_connections().is_empty(), "%s leaves no signal connected" % what)
+
+
+func _test_caveat_line() -> void:
+	var s := _tool_setup()
+	s.tool.tool_call = s.call
+	s.mock.on_analyze = func(_args): return JSON.stringify(_result([1], [[_metrics(1, -12.0, [-20.0, -14.0, -20.0, -20.0, -20.0, -30.0])]], 21))
+	await _start(s)
+	_assert(s.out.ok and s.mock.sent[0].args[4] == 4 * 3840, "the pre-roll reaches the engine")
+	_assert(s.out.ok and s.out.text.begins_with("Rendered from bar 17,") and s.out.text.split("\n")[1].begins_with("Digits"), "the caveat is the first line")
+	_assert_detached(s, "an engine that answers inline")
+	s.service.queue_free()
+
+
+func _test_cancel() -> void:
+	var s := _tool_setup()
+	s.tool.tool_call = s.call
+	_start(s)
+	var job: String = s.service.current_job_id
+	s.call.cancel()
+	s.call.cancel()
+	var cancels := _sent(s.mock, "/render/cancel")
+	_assert(cancels.size() == 1 and cancels[0].args == [job], "cancel asks the engine once to stop this job")
+	_assert(s.out.is_empty(), "the tool waits for the engine's answer")
+	s.mock.listeners["/render/failed"].call([job, "cancelled"])
+	_assert(s.out.get("error") == "Analysis cancelled", "a cancelled analysis says so: %s" % s.out)
+	_assert(not s.service.is_running, "the service is free")
+	_assert_detached(s, "a cancelled analysis")
+
+	# Already cancelled: nothing is sent.
+	s.mock.sent.clear()
+	await _start(s)
+	_assert(s.out.get("error") == "Analysis cancelled" and s.mock.sent.is_empty(), "cancelled before the start sends nothing")
+
+	# The engine finishes before the cancel reaches it.
+	s.tool.tool_call = load("res://ai/tools/ToolCall.gd").new()
+	_start(s)
+	var path: String = s.mock.sent[-1].args[5]
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	FileAccess.open(path, FileAccess.WRITE).store_string("{}")
+	s.tool.tool_call.cancel()
+	s.mock.listeners["/render/done"].call([s.service.current_job_id, path])
+	_assert(s.out.get("error") == "Analysis cancelled" and not FileAccess.file_exists(path), "a late result is dropped and its file removed")
+
+	# Someone else's render is never cancelled.
+	s.tool.tool_call = load("res://ai/tools/ToolCall.gd").new()
+	s.service.start({"start_tick": 0, "end_tick": 960, "master_path": "/tmp/x.wav"})
+	s.mock.sent.clear()
+	await _start(s)
+	s.tool.tool_call.cancel()
+	_assert(not s.out.ok and s.mock.sent.is_empty() and s.service.is_running, "another render is left alone")
+	s.service.queue_free()
+
+
+func _test_progress() -> void:
+	var s := _tool_setup()
+	s.tool.tool_call = s.call
+	var seen: Array = []
+	s.call.progressed.connect(func(fraction, message): seen.append([fraction, message]))
+	_start(s)
+	var job: String = s.service.current_job_id
+	s.mock.listeners["/render/progress"].call([job, 0.5])
+	s.mock.listeners["/render/failed"].call([job, "plugin crashed"])
+	_assert(seen == [[0.0, "Rendering, 0%"], [0.5, "Rendering, 50%"]], "progress starts at 0 and follows the engine: %s" % [seen])
+	_assert("plugin crashed" in s.out.error, "a failure is reported as before")
+	_assert_detached(s, "a failed analysis")
+
+	var registry = load("res://ai/tools/ToolRegistry.gd").new()
+	registry.register(s.tool)
+	s.tool.tool_call = null
+	var call = load("res://ai/tools/ToolCall.gd").new()
+	call.cancel()
+	var out: Dictionary = await registry.execute("analyze", {"start": "1", "end": "2"}, call)
+	_assert(out.error == "Analysis cancelled" and s.tool.tool_call == null, "the registry hands the call to the tool and takes it back")
+	s.service.queue_free()
+
+
+## Stop in the built-in assistant: the render stops, and the gate and the undo macro are closed.
+func _test_assistant_stop() -> void:
+	var s := _tool_setup()
+	var assistant: Node = root.get_node("Assistant")
+	# Built here: a class in this file can't name scripts that need the autoloads.
+	var stub := GDScript.new()
+	stub.source_code = """extends "res://ai/openrouter/OpenRouterClient.gd"
+var message
+var chats := 0
+func _ready() -> void: pass
+func has_api_key() -> bool: return true
+func has_model_cache() -> bool: return true
+func chat(_request) -> void:
+	chats += 1
+	message_finished.emit(message)
+"""
+	_assert(stub.reload() == OK, "the client stub compiles")
+	var types = load("res://ai/chat/ChatTypes.gd")
+	var client = stub.new()
+	client.message = types.ORChatMessage.assistant_text("")
+	for i in 2:
+		var tc = types.ORToolCall.new()
+		tc.id = "call_%d" % i
+		tc.name = "analyze" if i == 0 else "create_track"
+		tc.arguments = {"start": "1", "end": "3"} if i == 0 else {"name": "Ghost"}
+		client.message.tool_calls.append(tc)
+	assistant.add_child(client)
+	client.message_finished.connect(assistant._on_client_finished)
+	var real_client = assistant.client
+	assistant.client = client
+	var dir := OS.get_cache_dir().path_join("sonara_analyze_test/chats")
+	assistant.store.scratch_dir_override = dir
+	assistant.store.bind_project("", true)
+	assistant.registry.get_tool("analyze").render_service = s.service
+	var results: Array = []
+	var on_finished := func(tool_name, result): results.append([tool_name, result.get("error", "")])
+	assistant.tool_finished.connect(on_finished)
+	var tracks: int = _sonara.editor.project.tracks.size()
+
+	assistant.send_user("How does it sound?")
+	var frames := 0
+	while not s.service.is_running and frames < 60:
+		await process_frame
+		frames += 1
+	_assert(s.service.is_running and assistant.tool_gate.is_held(), "the built-in assistant is analyzing")
+	assistant.cancel()
+	var cancels := _sent(s.mock, "/render/cancel")
+	_assert(cancels.size() == 1, "Stop cancels the running analysis")
+	s.mock.listeners["/render/failed"].call([s.service.current_job_id, "cancelled"])
+	frames = 0
+	while assistant.is_busy() and frames < 60:
+		await process_frame
+		frames += 1
+	_assert(not assistant.is_busy() and client.chats == 1, "the turn ends")
+	_assert(results == [["analyze", "Analysis cancelled"]] and _sonara.editor.project.tracks.size() == tracks, "the rest of the batch does not run: %s" % [results])
+	_assert(not assistant.tool_gate.is_held() and _sonara.editor.history._macro_depth == 0, "the gate and the undo macro are closed")
+	_assert(assistant._tool_call == null and assistant.registry.get_tool("analyze").tool_call == null, "no call is left behind")
+
+	assistant.tool_finished.disconnect(on_finished)
+	assistant.registry.get_tool("analyze").render_service = null
+	assistant.client = real_client
+	assistant.store.unbind()
+	client.queue_free()
+	s.service.queue_free()

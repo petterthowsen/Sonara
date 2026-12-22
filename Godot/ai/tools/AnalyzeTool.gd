@@ -6,6 +6,7 @@ class_name AnalyzeTool extends AiTool
 
 const MAX_BEAT_BARS := 16
 const MAX_BARS := 128
+const CANCELLED_TEXT := "Analysis cancelled"
 
 ## Overridable for tests; defaults to the editor's service.
 var render_service: RenderService = null
@@ -18,7 +19,7 @@ func get_name() -> String:
 
 
 func get_description() -> String:
-	return "Render a range of the project offline and report loudness, six frequency bands (sub, bass, lowmid, mid, himid, air), peaks and the root note per bar as a 0–9 text grid, with a masking summary when channels are listed. Use it to hear the mix before giving mixing advice or after changing levels, EQ or arrangement. Takes a few seconds and stops playback while it runs."
+	return "Render a range of the project offline and report loudness, six frequency bands (sub, bass, lowmid, mid, himid, air), peaks and the root note per bar as a 0–9 text grid, with a masking summary when channels are listed. Use it to hear the mix before giving mixing advice or after changing levels, EQ or arrangement. Takes a few seconds and stops playback while it runs. It renders from the start of the song, which is slow late in a long one: pass pre_roll_bars there."
 
 
 func get_parameters() -> Dictionary:
@@ -29,12 +30,15 @@ func get_parameters() -> Dictionary:
 			"end": {"type": "string", "description": "Exclusive end: start 17 end 21 analyzes bars 17–20"},
 			"channels": {"type": "array", "items": {"type": "string"}, "description": "Channel names to analyze besides the master, or [\"all\"]. Default: master only"},
 			"resolution": {"type": "string", "enum": ["bar", "beat"], "description": "Column size (default bar). beat is limited to %d bars" % MAX_BEAT_BARS},
+			"pre_roll_bars": {"type": "integer", "minimum": 0, "description": "Render from this many bars before start instead of from the song start, which is much faster late in a song (4–8 is a good value). Notes held since before that point are missing, so leave it out for sustained material such as pads and drones"},
 		},
 		"required": ["start", "end"],
 	}
 
 
 func execute(args: Dictionary) -> Dictionary:
+	if tool_call and tool_call.is_cancelled():
+		return fail(CANCELLED_TEXT)
 	var project_v = require_project()
 	if project_v is Dictionary:
 		return project_v
@@ -51,7 +55,12 @@ func execute(args: Dictionary) -> Dictionary:
 	var path := dir.path_join("analysis_%d.json" % Time.get_ticks_usec())
 	var options: Dictionary = plan.options
 	options["result_path"] = path
-	var outcome: Dictionary = await service.analyze(options)
+	var outcome := await _run_analysis(service, options, tool_call)
+	if tool_call and tool_call.is_cancelled():
+		# The engine may have finished before the cancel reached it.
+		if outcome.ok:
+			DirAccess.remove_absolute(str(outcome.path))
+		return fail(CANCELLED_TEXT)
 	if not outcome.ok:
 		return fail("Analysis failed: %s" % outcome.error)
 	var parsed = _read_json(str(outcome.path))
@@ -59,11 +68,45 @@ func execute(args: Dictionary) -> Dictionary:
 	if parsed == null:
 		return fail("The engine's analysis result couldn't be read")
 	var text := render_text(project, parsed, plan.names)
+	if plan.caveat != "":
+		text = "%s\n%s" % [plan.caveat, text]
 	return ok_text(text, {"bars": parsed.get("bars", []).size()})
 
 
-## Validate the arguments and build RenderService options. Returns
-## `{options, names}` (names: channel id -> name for the tapped channels) or fail(...).
+## RenderService.analyze() with `running` attached: reports its progress and stops the engine job
+## when it is cancelled.
+static func _run_analysis(service: RenderService, options: Dictionary, running: ToolCall) -> Dictionary:
+	if running == null:
+		return await service.analyze(options)
+	# analyze() starts the job before it first waits, so the next job_started is ours. A transport
+	# that answers inline has ended the job by then, and there is nothing left to cancel.
+	var job := {"id": ""}
+	var on_started := func(job_id: String) -> void:
+		job.id = job_id
+		running.report_progress(0.0, _progress_text(0.0))
+	var on_progress := func(job_id: String, fraction: float) -> void:
+		if job.id == job_id:
+			running.report_progress(fraction, _progress_text(fraction))
+	var on_cancelled := func() -> void:
+		if is_instance_valid(service) and service.is_running and service.current_job_id == job.id:
+			service.cancel()
+	service.job_started.connect(on_started)
+	service.progress_changed.connect(on_progress)
+	running.cancelled.connect(on_cancelled)
+	var outcome: Dictionary = await service.analyze(options)
+	service.job_started.disconnect(on_started)
+	service.progress_changed.disconnect(on_progress)
+	running.cancelled.disconnect(on_cancelled)
+	return outcome
+
+
+static func _progress_text(fraction: float) -> String:
+	return "Rendering, %d%%" % int(fraction * 100.0)
+
+
+## Validate the arguments and build RenderService options. Returns `{options, names, caveat}`
+## (names: channel id -> name for the tapped channels; caveat: a line for the result, or "") or
+## fail(...).
 static func plan_request(project: Project, args: Dictionary) -> Dictionary:
 	if not args.has("start") or not args.has("end"):
 		return fail("start and end are required")
@@ -87,6 +130,19 @@ static func plan_request(project: Project, args: Dictionary) -> Dictionary:
 		return fail("The range is %d bars; analyze at most %d at a time" % [bars, MAX_BARS])
 
 	var options := {"start_tick": start, "end_tick": end, "resolution": resolution, "pre_roll_ticks": -1}
+	var caveat := ""
+	if args.get("pre_roll_bars") != null:
+		var pre_roll := _parse_bar_count(args.pre_roll_bars)
+		if pre_roll < 0:
+			return fail("pre_roll_bars must be a whole number of bars, 0 or more, got '%s'" % str(args.pre_roll_bars))
+		var from := start
+		if pre_roll > 0:
+			var start_bar := tsm.bar_at_tick(start, project.time_numerator, project.time_denominator, project.ppq)
+			from = tsm.tick_of_bar(maxi(1, start_bar - pre_roll), project.time_numerator, project.time_denominator, project.ppq)
+		if from > 0:
+			options["pre_roll_ticks"] = start - from
+			var where := ScoreSection.where(project, from).trim_suffix(".1.000")
+			caveat = "Rendered from bar %s, not the song start: notes held since before it are missing." % where
 	var names := {1: "Master"}
 	var raw = args.get("channels", [])
 	var wanted: Array = []
@@ -109,7 +165,15 @@ static func plan_request(project: Project, args: Dictionary) -> Dictionary:
 			ids.append(channel.id)
 			names[channel.id] = channel.name
 	options["channel_ids"] = ids
-	return {"options": options, "names": names}
+	return {"options": options, "names": names, "caveat": caveat}
+
+
+## A whole number >= 0 (JSON numbers arrive as floats), or -1.
+static func _parse_bar_count(value: Variant) -> int:
+	var number := NAN
+	if value is int or value is float or (value is String and value.strip_edges().is_valid_int()):
+		number = float(value)
+	return int(number) if number >= 0.0 and number < 1.0e9 and number == floorf(number) else -1
 
 
 ## `17`, `17.1`, `17.2.480` -> song ticks, counting bars through time-signature changes. -1 if invalid.

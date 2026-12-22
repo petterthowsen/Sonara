@@ -178,6 +178,10 @@ var _frame_view: View = View.ARRANGER
 # LIFECYCLE
 # ============================================================================
 
+func _init() -> void:
+	history.history_changed.connect(_sync_modified_from_history)
+
+
 ## Smallest the main window can be resized to.
 const MIN_WINDOW_SIZE := Vector2i(1280, 960)
 
@@ -697,9 +701,10 @@ func save_project(path: String = "", allow_startup: bool = false) -> bool:
 		return false
 	
 	# CLAP plugins hold state the engine has to fetch first
+	var saving := project
 	await project.refresh_plugin_states()
-	if project == null:
-		return false
+	if project != saving:
+		return false  # closed or replaced meanwhile; don't write another project to this path
 
 	# Update modified date
 	project.modified_date = Time.get_unix_time_from_system()
@@ -1598,7 +1603,9 @@ func redo() -> bool:
 	return ok
 
 
-## Keep is_modified in sync with the history save point.
+## Keep is_modified in sync with the history save point. Runs on every history change (see _init),
+## which covers steps that don't pass through the functions above, such as CommandHistory.end_macro();
+## those functions call it too, because a command added to an open macro changes no stack.
 func _sync_modified_from_history() -> void:
 	if history.is_at_save_point():
 		is_modified = false

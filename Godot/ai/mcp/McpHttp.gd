@@ -125,6 +125,18 @@ static func response(status: int, headers: Dictionary = {}, body: Variant = "") 
 	return out
 
 
+## Head of a `text/event-stream` response. The events follow (see `sse_event`), and closing the
+## connection ends the stream, so there is no `Content-Length`.
+static func stream_head() -> PackedByteArray:
+	return ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+		+ "Connection: close\r\n\r\n").to_utf8_buffer()
+
+
+## One server-sent event carrying a JSON text.
+static func sse_event(json: String) -> PackedByteArray:
+	return ("data: %s\n\n" % json.replace("\r", "").replace("\n", "\ndata: ")).to_utf8_buffer()
+
+
 ## True when a `Host` value names this machine: `localhost`, `127.0.0.1` or `[::1]`, with or
 ## without a numeric port, case-insensitive.
 static func is_local_host(value: String) -> bool:

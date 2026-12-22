@@ -39,5 +39,5 @@ func execute(args: Dictionary) -> Dictionary:
 	AutomationActions.create_lane_with_points(track, lane, specs)
 	track.automation_expanded = true
 	var label: String = target.display_name(channel)
-	return ok_text("Added %s lane on %s (starts at %s)" % [label, track.name, target.format_value(channel, seed_value)],
+	return ok_text("Added %s lane on %s (starts at %s)" % [label, track.name, AutomationToolUtil.format_value(target, channel, seed_value)],
 		AutomationToolUtil.describe_lane(track, lane))

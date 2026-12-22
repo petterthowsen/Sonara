@@ -2,6 +2,10 @@
 # Abstract tool: JSON Schema + execute. Never throws to the model.
 class_name AiTool extends RefCounted
 
+## The call being executed, for progress and cancel. Set by ToolRegistry.execute() while the tool
+## runs (ToolGate allows one at a time); null when the caller wants neither.
+var tool_call: ToolCall = null
+
 
 ## OpenRouter function name (snake_case, stable).
 func get_name() -> String:

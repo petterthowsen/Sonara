@@ -11,6 +11,7 @@ var _vars: Dictionary = {}
 ## Register built-in project / editor variables.
 func _init() -> void:
 	register("project_name", _project_name)
+	register("project_file", _project_file)
 	register("tempo", _tempo)
 	register("bpm", _tempo)
 	register("time_signature", _time_signature)
@@ -63,8 +64,11 @@ func _project() -> Project:
 
 
 func _project_name() -> String:
-	var p := _project()
-	return p.project_name if p else "Untitled"
+	return ProjectFileInfo.display_name(_editor())
+
+
+func _project_file() -> String:
+	return ProjectFileInfo.describe(_editor()).text if _project() else "none"
 
 
 func _tempo() -> String:

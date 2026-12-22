@@ -40,8 +40,9 @@ func get_tool(name: String) -> AiTool:
 	return _tools.get(name)
 
 
-## Execute by name. Unknown → `{ok:false}`. Always awaited so async tools are legal.
-func execute(name: String, args: Dictionary) -> Dictionary:
+## Execute by name. Unknown → `{ok:false}`. Always awaited so async tools are legal. `call` lets the
+## caller cancel the tool and follow its progress (see ToolCall).
+func execute(name: String, args: Dictionary, call: ToolCall = null) -> Dictionary:
 	var tool: AiTool = _tools.get(name)
 	if tool == null:
 		return AiTool.fail("Unknown tool: %s" % name)
@@ -51,7 +52,9 @@ func execute(name: String, args: Dictionary) -> Dictionary:
 	var legacy := AiTool.check_legacy_args(args)
 	if legacy.get("ok") == false:
 		return legacy
+	tool.tool_call = call
 	var result = await tool.execute(args)
+	tool.tool_call = null
 	if result is Dictionary:
 		return result
 	return AiTool.fail("Tool %s returned a non-dict result" % name)
@@ -61,6 +64,7 @@ func execute(name: String, args: Dictionary) -> Dictionary:
 static func create_default() -> ToolRegistry:
 	var reg := ToolRegistry.new()
 	reg.register(ListProjectTool.new())
+	reg.register(SaveProjectAsTool.new())
 	reg.register(SetTempoTool.new())
 	reg.register(ListTempoChangesTool.new())
 	reg.register(SetTempoChangeTool.new())
@@ -85,6 +89,7 @@ static func create_default() -> ToolRegistry:
 	reg.register(AddAutomationLaneTool.new())
 	reg.register(RemoveAutomationLaneTool.new())
 	reg.register(ListAutomationTool.new())
+	reg.register(WriteAutomationTool.new())
 	reg.register(AddSendTool.new())
 	reg.register(CreateBusTool.new())
 	reg.register(AddDeviceTool.new())
@@ -106,5 +111,6 @@ static func create_default() -> ToolRegistry:
 	reg.register(MakeClipUniqueTool.new())
 	reg.register(ReadSectionTool.new())
 	reg.register(WriteSectionTool.new())
+	reg.register(TransportTool.new())
 	reg.register(AnalyzeTool.new())
 	return reg

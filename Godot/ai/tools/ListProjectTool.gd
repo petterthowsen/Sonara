@@ -7,7 +7,7 @@ func get_name() -> String:
 
 
 func get_description() -> String:
-	return "List the open project: name, tempo, time signature, PPQ, markers, tracks, and mixer channels (compact)."
+	return "List the open project: name, file and whether it has unsaved changes, tempo, time signature, PPQ, markers, tracks, and mixer channels (compact)."
 
 
 func is_read_only() -> bool:
@@ -27,8 +27,13 @@ func execute(_args: Dictionary) -> Dictionary:
 	var markers: Array = []
 	for m in ListMarkersTool.sorted_markers(project):
 		markers.append(ListMarkersTool.describe_marker(project, m))
+	var file := ProjectFileInfo.describe(Sonara.editor)
 	return ok({
-		"name": project.project_name,
+		"name": ProjectFileInfo.display_name(Sonara.editor),
+		"file": file.text,
+		"file_path": file.path,
+		"file_kind": file.kind,
+		"unsaved_changes": file.unsaved_changes,
 		"tempo": project.tempo,
 		"time_signature": "%d/%d" % [project.time_numerator, project.time_denominator],
 		"ppq": project.ppq,

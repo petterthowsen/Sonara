@@ -38,6 +38,21 @@ static func create_lane_commands(track: Object, lane: Object, specs: Array = [],
 	return cmds
 
 
+## Commands that remove `replaced` (points of `lane`) and then add `specs`, first creating `lane` on
+## `track` when `create` is set. Nothing is applied; run them as one macro (see above).
+static func write_points_commands(track: Object, lane: Object, specs: Array, replaced: Array, create: bool, label: String) -> Array[Command]:
+	if create:
+		return create_lane_commands(track, lane, specs, label)
+	var cmds: Array[Command] = []
+	if lane == null:
+		return cmds
+	if not replaced.is_empty():
+		cmds.append(_PointsRemoveCommand.new(label, lane, replaced))
+	if not specs.is_empty():
+		cmds.append(_PointsAddCommand.new(label, lane, specs))
+	return cmds
+
+
 ## Create `lane` on `track` with `specs` as its initial points, as ONE history entry.
 static func create_lane_with_points(track: Object, lane: Object, specs: Array = [], label: String = "Create Lane") -> void:
 	HistoryUtil.execute_many(label, create_lane_commands(track, lane, specs, label))
