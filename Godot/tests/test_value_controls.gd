@@ -157,9 +157,9 @@ func _test_labeled_knob_overlay() -> void:
 	_assert(overlay.visible, "hovering the caption itself shows it too")
 	knob.label.mouse_exited.emit()
 
-	_assert(knob.get_child(1) == knob.label and knob.knob.tooltip_side == 0, "default: caption below, value tooltip above")
+	_assert(knob.knob.get_index() < knob.label.get_index() and knob.knob.tooltip_side == 0, "default: caption below, value tooltip above")
 	knob.label_position = 0  # TOP
-	_assert(knob.get_child(0) == knob.label and knob.knob.tooltip_side == 1, "caption on top moves the value tooltip below")
+	_assert(knob.label.get_index() < knob.knob.get_index() and knob.knob.tooltip_side == 1, "caption on top moves the value tooltip below")
 
 	knob.text = "Rev"
 	await process_frame

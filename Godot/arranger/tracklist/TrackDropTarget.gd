@@ -179,9 +179,10 @@ func _insert_line_rect() -> Rect2:
 		_collect_subtree_ids(after_sibling, anchor_ids)
 	elif parent_id >= 0:
 		anchor_ids[parent_id] = true
-	var y := -1.0
-	var first_top := -1.0
-	var next_top := -1.0
+	# NAN = not found yet: a list scrolled or placed above the window has rows at negative y.
+	var y := NAN
+	var first_top := NAN
+	var next_top := NAN
 	for child in _list.get_children():
 		var row_track: Track = null
 		if child is TrackItem or child is AutomationLaneHeader:
@@ -189,23 +190,23 @@ func _insert_line_rect() -> Rect2:
 		if row_track == null or not child.visible:
 			continue
 		var rect := (child as Control).get_global_rect()
-		if first_top < 0.0:
+		if is_nan(first_top):
 			first_top = rect.position.y
 		if anchor_ids.has(row_track.id):
 			y = rect.end.y
-			next_top = -1.0
-		elif y >= 0.0 and next_top < 0.0:
+			next_top = NAN
+		elif not is_nan(y) and is_nan(next_top):
 			next_top = rect.position.y
-	if y >= 0.0 and next_top >= 0.0:
+	if not is_nan(y) and not is_nan(next_top):
 		# Center the line in the gap between rows.
 		y = (y + next_top) * 0.5
-	if y < 0.0 and after_sibling and parent_id >= 0:
+	if is_nan(y) and after_sibling and parent_id >= 0:
 		# The sibling is folded away: sit right under the parent.
 		for child in _list.get_children():
 			if (child is TrackItem or child is AutomationLaneHeader) and child.visible and child.track and child.track.id == parent_id:
 				y = (child as Control).get_global_rect().end.y
-	if y < 0.0:
-		y = first_top if first_top >= 0.0 else list_rect.position.y
+	if is_nan(y):
+		y = first_top if not is_nan(first_top) else list_rect.position.y
 	var clip := DragDrop.visible_rect(_list)
 	var half := DropIndicator.LINE_WIDTH * 0.5
 	y = clampf(y, clip.position.y + half, clip.end.y - half)

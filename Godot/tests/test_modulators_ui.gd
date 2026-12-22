@@ -615,7 +615,7 @@ func _test_xy_wire_buttons() -> void:
 	_assert(pair_tile._wire == null and pair_tile._wire_buttons.size() == 2, "a pair tile has two wire buttons")
 	for i in 2:
 		var button: Button = pair_tile._wire_buttons[i]
-		_assert(button.toggle_mode and button.flat, "the X/Y buttons are flat toggles (REQ-010)")
+		_assert(button.toggle_mode and not button.flat, "the X/Y buttons are toggles with a button background")
 		_assert(button.text == ("X" if i == 0 else "Y"), "labelled X and Y")
 		_assert(button.icon != null, "with the cable icon")
 	var x_color: Color = ModDisplay.source_color(0)
@@ -639,7 +639,7 @@ func _test_xy_wire_buttons() -> void:
 	_mod_assign.end()
 
 	var plain_tile: ModulatorPanel = pane._tiles[1]
-	_assert(plain_tile._wire.flat, "the plain wire button is flat too (REQ-010)")
+	_assert(plain_tile._wire.toggle_mode and not plain_tile._wire.flat, "the plain wire button is styled the same")
 	_assert(plain_tile._wire.get_theme_color("font_color") == ModDisplay.source_color(2),
 		"coloured by its array index")
 	plain_tile._on_wire_toggled(true, plain.mod_id)

@@ -89,6 +89,9 @@ func _test_make_unique() -> void:
 	var project = _project_script.new()
 	var clip = project.create_clip("Src", _clip_script.ClipType.MIDI)
 	clip.midi_notes.append(_note())
-	var cmd = _unique_cmd.new(project, null)
-	var copy = cmd._duplicate_clip(clip)
+	var track = project.create_instrument_track("Lead").track
+	var instance = track.create_clip_instance(clip, 0)
+	_unique_cmd.new(project, instance).do()
+	var copy = instance.clip
+	_assert(copy != clip, "make unique gives the instance its own clip")
 	_assert(copy.midi_notes.size() == 1 and _has_values(copy.midi_notes[0]), "make unique keeps vel and rel")

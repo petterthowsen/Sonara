@@ -160,11 +160,15 @@ func _test_osc_throttle() -> void:
 	var s = _section(panel)
 	_recorded.clear()
 	var before: int = a.clip.note_updates_sent
+	var started := Time.get_ticks_msec()
 	s._range_slider.drag_started.emit()
 	for step in 100:
 		s._range_slider.b_value = 127.0 - step * 0.5
 	var mid: int = a.clip.note_updates_sent - before
-	_assert(mid <= 40 * 3, "100 drag steps sync at most a few batches (%d messages for 40 notes)" % mid)
+	# The throttle is wall-clock based, so a slow machine may fit more batches into the 100 steps.
+	var elapsed := Time.get_ticks_msec() - started
+	var max_batches: int = elapsed / a.clip.NOTE_SYNC_INTERVAL_MSEC + 1
+	_assert(mid <= 40 * max_batches, "at most one batch of 40 notes per interval (%d messages in %d ms)" % [mid, elapsed])
 	_assert(mid < 100 * 40, "far fewer than one message per note per step")
 	s._range_slider.drag_ended.emit()
 	var total: int = a.clip.note_updates_sent - before
