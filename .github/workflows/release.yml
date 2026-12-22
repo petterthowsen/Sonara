@@ -40,7 +40,7 @@ jobs:
 
       # git is installed first so the checkout has a .git folder (build.rs and stamp_version.sh
       # read the commit from it).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Mark the checkout safe for git
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -63,7 +63,7 @@ jobs:
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -90,7 +90,7 @@ jobs:
 
       - name: Upload the archive (manual runs)
         if: "!startsWith(github.ref, 'refs/tags/')"
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sonara-linux-x86_64
           path: |
@@ -104,7 +104,7 @@ jobs:
 
       - name: Create the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: Sonara ${{ github.ref_name }}
           body_path: dist/release_notes.md
