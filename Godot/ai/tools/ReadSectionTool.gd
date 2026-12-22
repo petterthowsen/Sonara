@@ -15,7 +15,7 @@ func get_description() -> String:
 		"Read bars of the song as score text, all tracks lined up on the same barlines. One line per track, "
 		+ "`|` between bars: notes `D1/8` (pitch/value, dotted /8. , triplet /8t), chords `[D2 A2]/8`, rests `r/8`, ties `A3/4~`, "
 		+ "velocity `@90` when it changes, keyswitches `ks:Name`; a token without a value repeats the previous one on that line. "
-		+ "Drum tracks are an indented grid. Bars follow the signature map (7/8 bars are 3360 ticks). "
+		+ "Drum tracks are an indented grid. Disabled tracks are only named, unless you ask for them in tracks. Bars follow the signature map (7/8 bars are 3360 ticks). "
 		+ "The header gives the tempo and key in effect, with any change inside the bars; notes are spelled in that key (Bb, not A#, in flat keys). "
 		+ "Up to %d bars per call. Edit with write_section." % MAX_BARS
 	)
@@ -26,7 +26,7 @@ func get_parameters() -> Dictionary:
 		"type": "object",
 		"properties": {
 			"bars": {"type": "string", "description": "Bars to read, e.g. \"5-8\" or \"3\". Default: the selected range"},
-			"tracks": {"type": "array", "items": {"type": "string"}, "description": "Track names. Default: every instrument track with notes in the bars"},
+			"tracks": {"type": "array", "items": {"type": "string"}, "description": "Track names. Default: every enabled instrument track with notes in the bars"},
 			"key": {"type": "string", "description": "Spell notes in this key instead of the project's key at these bars, e.g. Bbmin, Ebmaj, F# dorian"},
 		},
 	}
@@ -65,6 +65,13 @@ func execute(args: Dictionary) -> Dictionary:
 				return t
 			_sort_track(t, tracks, skipped)
 
+	var disabled := PackedStringArray()
+	for t in tracks.duplicate():
+		if DisabledToolUtil.is_disabled(project, t):
+			disabled.append(t.name)
+			if named.is_empty():
+				tracks.erase(t)
+
 	var span := ScoreSection.bar_plan(project, first, last)
 	var plan: Array = span.plan
 	var key_label := str(args.get("key", "")).strip_edges()
@@ -95,6 +102,8 @@ func execute(args: Dictionary) -> Dictionary:
 		text += "\n" + n
 	if not empty.is_empty():
 		text += "\n# empty: %s" % ", ".join(empty)
+	if not disabled.is_empty():
+		text += "\n# " + DisabledToolUtil.names_line(disabled)
 	if not skipped.is_empty():
 		text += "\n# skipped (audio): %s" % ", ".join(skipped)
 	return ok_text(text, {"first_bar": first, "last_bar": last, "tracks": shown})

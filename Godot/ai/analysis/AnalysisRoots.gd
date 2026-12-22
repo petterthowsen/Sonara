@@ -17,11 +17,13 @@ static func compute(project: Project, spans: Array) -> PackedStringArray:
 
 
 ## Every sounding note on pitched instrument tracks as song-tick `Vector3i(start, end, pitch)`.
-## Loops, trims, transpose and muted instances are honoured.
+## Loops, trims, transpose and muted instances are honoured, and disabled tracks are left out.
 static func pitched_notes(project: Project) -> Array[Vector3i]:
 	var out: Array[Vector3i] = []
 	for track in project.tracks:
 		if track.type != Track.TrackType.INSTRUMENT or AiTool.track_prefers_drums(project, track):
+			continue
+		if DisabledToolUtil.is_disabled(project, track):
 			continue
 		for inst in track.clip_instances:
 			if inst == null or inst.muted or inst.clip == null or inst.clip.type != Clip.ClipType.MIDI:

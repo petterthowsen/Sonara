@@ -117,10 +117,10 @@ func execute(args: Dictionary) -> Dictionary:
 			return fail(str(r.error))
 		results.append({"track": t, "r": r})
 	HistoryUtil.record_many("Write Section", cmds)
-	return _summary(first, last, results)
+	return _summary(project, first, last, results)
 
 
-func _summary(first: int, last: int, results: Array) -> Dictionary:
+func _summary(project: Project, first: int, last: int, results: Array) -> Dictionary:
 	var out := PackedStringArray(["Wrote bars %d-%d on %d track%s." % [first, last, results.size(), "" if results.size() == 1 else "s"]])
 	var warnings := PackedStringArray()
 	var added := 0
@@ -144,6 +144,9 @@ func _summary(first: int, last: int, results: Array) -> Dictionary:
 		for c in r.copied:
 			out.append("Copied clip \"%s\" to \"%s\" for the placement at %s." % [c.from, c.to, c.at])
 		warnings.append_array(r.warnings)
+	var disabled := DisabledToolUtil.notes_warning(project, results.map(func(item): return item.track))
+	if not disabled.is_empty():
+		warnings.append(disabled)
 	if not warnings.is_empty():
 		out.append("Warnings:")
 		for w in warnings:

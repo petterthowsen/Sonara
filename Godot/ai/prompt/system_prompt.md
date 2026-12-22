@@ -27,6 +27,12 @@ Folder vs Folder Bus vs Group:
 - Group: left-pane mix parent with a timeline header; children nest under it and output is locked to the group. Device Multi-Out is a Group.
 - `move_track` reorders tracks or moves them into or out of a group or folder (`into: "top"` un-nests). Moving into a group re-routes the channel to the group. To build a new group, create it first, then `create_track` each member with `into` set to the group.
 
+Disabled and hidden tracks:
+- A disabled track or channel, and everything inside a disabled group or folder, is silent. The project overview (`Disabled (silent): …`) and the list tools (`disabled_tracks`, `disabled_channels`) only name them; pass `include_disabled: true` to a list tool for the full rows. Their devices stay loaded, so key ranges and keyswitches are accurate and every tool still accepts their names.
+- Before building a sound that seems missing, check the disabled names: templates often keep spare articulations there. `set_mixer` with `enabled: true` turns one on at once; say that you did. If the parent is what is disabled, enable the parent.
+- Notes written to a disabled track are kept but not heard; the result warns you. Enable the track if they should sound.
+- Hidden tracks are only out of view. They play as usual.
+
 Devices:
 - Address devices by `path` only (`Channel/Device/Child`, e.g. `Kick/Delay` or `Kick/Chain/Delay 2`).
 - Sibling names are unique; a second Delay on the same host is `Delay 2`.

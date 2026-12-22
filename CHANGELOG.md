@@ -15,9 +15,11 @@ All notable user-visible changes to Sonara are listed here. The format follows
 - The assistant (and MCP clients) can save the project under a new name in the projects folder (`save_project_as`). Sonara continues in the new file and the previous one keeps its last saved content. A name that is already taken is refused, so nothing is overwritten.
 - The assistant (and MCP clients) can play from a bar, move the playhead and stop playback (`transport`), so you can ask it to cue a passage for you.
 - `set_mixer` can change several channels in one call as one undo step, so a rebalance takes one Ctrl+Z. If any of the changes is invalid, none are made.
+- The assistant (and MCP clients) know about disabled tracks. The project overview, `read_section` and the list tools name them instead of listing them in full (`include_disabled` brings the rows back), hidden tracks are flagged, writing or placing clips on a disabled track warns that they are silent, and `analyze` names the channels that are silent because they are disabled. `set_mixer` can enable or disable tracks, channels and folders.
 
 ### Fixed
 
+- The root notes `analyze` reports no longer include notes on disabled tracks.
 - An analysis stops when the MCP client gives up or disconnects, or when you press Stop in the assistant. It used to render to the end with retries queued behind it. A call the client gave up on while it waited its turn no longer runs.
 - A single edit by the assistant or an MCP client on a saved project now counts as an unsaved change. Before, quitting discarded it without asking. The same applied to a single click on mute, solo and similar buttons.
 

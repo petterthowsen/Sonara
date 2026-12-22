@@ -65,4 +65,7 @@ func execute(args: Dictionary) -> Dictionary:
 		track, clip, start, duration, project, false
 	))
 	var text := "Placed \"%s\" on %s %s" % [clip.name, track.name, placement.reason]
+	var warning := DisabledToolUtil.notes_warning(project, [track])
+	if not warning.is_empty():
+		text += "\nWarning: " + warning
 	return ok_text(text, compact_clip(project, clip))

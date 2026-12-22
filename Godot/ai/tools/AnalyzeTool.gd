@@ -19,7 +19,7 @@ func get_name() -> String:
 
 
 func get_description() -> String:
-	return "Render a range of the project offline and report loudness, six frequency bands (sub, bass, lowmid, mid, himid, air), peaks and the root note per bar as a 0–9 text grid, with a masking summary when channels are listed. Use it to hear the mix before giving mixing advice or after changing levels, EQ or arrangement. Takes a few seconds and stops playback while it runs. It renders from the start of the song, which is slow late in a long one: pass pre_roll_bars there."
+	return "Render a range of the project offline and report loudness, six frequency bands (sub, bass, lowmid, mid, himid, air), peaks and the root note per bar as a 0–9 text grid, with a masking summary when channels are listed. Channels that are silent because they are disabled are named. Use it to hear the mix before giving mixing advice or after changing levels, EQ or arrangement. Takes a few seconds and stops playback while it runs. It renders from the start of the song, which is slow late in a long one: pass pre_roll_bars there."
 
 
 func get_parameters() -> Dictionary:
@@ -212,8 +212,13 @@ static func render_text(project: Project, result: Dictionary, names: Dictionary)
 		var c := project.get_channel_by_id(int(tap))
 		if c and not names.has(int(tap)):
 			names[int(tap)] = c.name
+	var disabled: Array[int] = []
+	for id in names:
+		if DisabledToolUtil.is_disabled(project, project.get_channel_by_id(int(id))):
+			disabled.append(int(id))
 	return AnalysisFormat.format(result, {
 		"names": names,
+		"disabled": disabled,
 		"markers": markers,
 		"roots": AnalysisRoots.compute(project, spans),
 	})

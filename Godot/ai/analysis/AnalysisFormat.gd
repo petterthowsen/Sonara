@@ -27,6 +27,7 @@ static func digit(db: float) -> String:
 ## `ctx` keys (all optional):
 ##   names: Dictionary channel id -> display name
 ##   markers: Array of {name, start_ticks, end_ticks} (end exclusive)
+##   disabled: Array of channel ids that are disabled; they are named unless they still sound
 ##   roots: Array of String, one per analyzed bar/beat (omit for no root row)
 static func format(result: Dictionary, ctx: Dictionary = {}) -> String:
 	var header: Dictionary = result.get("header", {})
@@ -54,12 +55,15 @@ static func format(result: Dictionary, ctx: Dictionary = {}) -> String:
 
 	var names: Dictionary = ctx.get("names", {})
 	var omitted := 0
+	var disabled: Array = ctx.get("disabled", []).duplicate()
 	var channel_taps: Array = []
 	for t in taps.size():
 		var id := int(taps[t])
 		if id != MASTER_TAP and _is_silent(spans, t):
-			omitted += 1
+			if not disabled.has(id):
+				omitted += 1
 			continue
+		disabled.erase(id)
 		if id != MASTER_TAP:
 			channel_taps.append(t)
 		if taps.size() > 1:
@@ -67,6 +71,11 @@ static func format(result: Dictionary, ctx: Dictionary = {}) -> String:
 		out.append_array(_block(spans, t, band_names, width, bounds, ctx.get("roots", []) if id == MASTER_TAP else []))
 	if omitted > 0:
 		out.append("(%d silent channel%s omitted)" % [omitted, "" if omitted == 1 else "s"])
+	if not disabled.is_empty():
+		var disabled_names := PackedStringArray()
+		for id in disabled:
+			disabled_names.append(str(names.get(id, "ch%d" % id)))
+		out.append(DisabledToolUtil.names_line(disabled_names))
 	if channel_taps.size() >= 2:
 		out.append_array(_masking(spans, taps, channel_taps, band_names, names, bounds))
 	return "\n".join(out)

@@ -7,7 +7,7 @@ func get_name() -> String:
 
 
 func get_description() -> String:
-	return "List devices as nested rows: path, name, position, and (when set) bypass, loaded_file, slot_note, children. Optional channel; otherwise the focused channel, or all channels."
+	return "List devices as nested rows: path, name, position, and (when set) bypass, loaded_file, slot_note, children. Optional channel; otherwise the focused channel, or all channels. When listing all channels, disabled (silent) ones are only named, in disabled_channels, unless include_disabled is set. channel_disabled marks a channel that is silent because it is disabled; its devices stay loaded."
 
 
 func get_parameters() -> Dictionary:
@@ -15,6 +15,7 @@ func get_parameters() -> Dictionary:
 		"type": "object",
 		"properties": {
 			"channel": {"type": "string", "description": "Mixer channel name (omit for focused or all)"},
+			"include_disabled": DisabledToolUtil.INCLUDE_PARAM,
 		},
 	}
 
@@ -38,9 +39,13 @@ func execute(args: Dictionary) -> Dictionary:
 	if focused:
 		return ok(_channel_payload(project, focused))
 	var channels: Array = []
-	for c in project.channels:
+	var shown := DisabledToolUtil.split(project, project.channels, args)
+	for c in shown.listed:
 		channels.append(_channel_payload(project, c))
-	return ok({"channels": channels})
+	var data := {"channels": channels}
+	if not shown.names.is_empty():
+		data["disabled_channels"] = shown.names
+	return ok(data)
 
 
 ## Nested device list for one mixer channel.
@@ -49,4 +54,7 @@ func _channel_payload(project: Project, channel: Channel) -> Dictionary:
 	for d in channel.devices:
 		if d is DeviceInstance and d.device:
 			devices.append(compact_device(project, d))
-	return {"channel": channel.name, "devices": devices}
+	var payload := {"channel": channel.name, "devices": devices}
+	if DisabledToolUtil.is_disabled(project, channel):
+		payload["channel_disabled"] = true
+	return payload

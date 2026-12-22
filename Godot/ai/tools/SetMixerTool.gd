@@ -1,5 +1,5 @@
 # SetMixerTool.gd
-# Volume, pan, mute and solo of one mixer channel, or of several as one undo step (`changes`).
+# Volume, pan, mute, solo and enabled of one mixer channel, or of several as one undo step (`changes`).
 class_name SetMixerTool extends AiTool
 
 
@@ -8,7 +8,7 @@ func get_name() -> String:
 
 
 func get_description() -> String:
-	return "Set mixer volume_db (-60 to 12), pan mode and pan values, mute, and/or solo on a channel, or on several at once with changes (one undo step; if any entry is invalid, nothing changes). Pan values must fit the mode: pan (balance, combined, mono), pan_width (combined), pan_left/pan_right (dual)."
+	return "Set mixer volume_db (-60 to 12), pan mode and pan values, mute, solo and/or enabled on a channel, or on several at once with changes (one undo step; if any entry is invalid, nothing changes). Pan values must fit the mode: pan (balance, combined, mono), pan_width (combined), pan_left/pan_right (dual). enabled: false makes a track or channel and everything inside it silent and stops its processing; enabled: true turns it back on at once, as its devices stay loaded."
 
 
 func get_parameters() -> Dictionary:
@@ -24,7 +24,7 @@ func get_parameters() -> Dictionary:
 ## The fields that change one channel, for the single form and for each entry of `changes`.
 static func _channel_properties() -> Dictionary:
 	return {
-		"channel": {"type": "string", "description": "Mixer channel name"},
+		"channel": {"type": "string", "description": "Mixer channel name. With enabled, a folder without a mixer channel works too"},
 		"volume_db": {"type": "number", "description": "Fader level in dB"},
 		"pan_mode": {"type": "string", "enum": ["balance", "combined", "dual", "mono"], "description": "Pan mode. Switching keeps the current placement where possible"},
 		"pan": {"type": "number", "description": "Pan position -1 (L) to 1 (R). Balance, combined and mono only"},
@@ -33,6 +33,7 @@ static func _channel_properties() -> Dictionary:
 		"pan_right": {"type": "number", "description": "Right channel position -1 to 1. Dual only"},
 		"mute": {"type": "boolean"},
 		"solo": {"type": "boolean"},
+		"enabled": {"type": "boolean", "description": "Turn a disabled track or channel on, or disable it"},
 	}
 
 
@@ -46,7 +47,7 @@ func execute(args: Dictionary) -> Dictionary:
 	if plan.has("error"):
 		return fail(plan.error)
 	HistoryUtil.execute_many("Set Mixer", plan.cmds)
-	return ok_text(_summary(plan), compact_channel(project, plan.channel))
+	return ok_text(_summary(project, plan), _row(project, plan.channel))
 
 
 ## Every entry of `changes` as one undo step, or all their errors and no change.
@@ -85,8 +86,8 @@ func _execute_batch(project: Project, args: Dictionary) -> Dictionary:
 	var lines: PackedStringArray = []
 	var rows: Array = []
 	for plan in plans:
-		lines.append(_summary(plan))
-		rows.append(compact_channel(project, plan.channel))
+		lines.append(_summary(project, plan))
+		rows.append(_row(project, plan.channel))
 	return ok_text("\n".join(lines), {"channels": rows})
 
 
@@ -111,11 +112,17 @@ static func _plan_entry(project: Project, entry: Variant) -> Dictionary:
 
 
 ## What `args` asks of one channel, with nothing applied yet: `{channel, cmds, changes}`, where
-## `changes` describes each command. A refusal has `error` (and `channel` when it was found).
+## `changes` describes each command. `channel` is a Track for a folder without one. A refusal has `error` (and `channel` when it was found).
 static func _plan_channel(project: Project, args: Dictionary) -> Dictionary:
 	var channel = resolve_channel(project, args)
 	if channel is Dictionary:
-		return {"error": channel.error}
+		var folder: Track = project.find_by_name(str(args.get("channel", "")).strip_edges()).get("track")
+		if folder == null or not args.has("enabled"):
+			return {"error": channel.error}
+		for key in _channel_properties():
+			if args.has(key) and not key in ["channel", "enabled"]:
+				return {"channel": folder, "error": "%s; only enabled applies to it, not %s" % [channel.error, key]}
+		channel = folder
 	var cmds: Array[Command] = []
 	var changes: Array[String] = []
 	if args.has("volume_db"):
@@ -123,7 +130,7 @@ static func _plan_channel(project: Project, args: Dictionary) -> Dictionary:
 		if vol != channel.volume:
 			cmds.append(PropertyCommand.new("Set Volume", channel, "set_volume", channel.volume, vol))
 			changes.append("volume %s dB" % str(snappedf(vol, 0.01)))
-	var pan_result := _pan_command(channel, args)
+	var pan_result := _pan_command(channel, args) if channel is Channel else {}
 	if pan_result.has("error"):
 		return {"channel": channel, "error": pan_result.error}
 	if pan_result.has("cmd"):
@@ -139,12 +146,26 @@ static func _plan_channel(project: Project, args: Dictionary) -> Dictionary:
 		if solo != channel.solo:
 			cmds.append(PropertyCommand.new("Set Solo", channel, "set_solo", channel.solo, solo))
 			changes.append("solo" if solo else "unsolo")
-	return {"channel": channel, "cmds": cmds, "changes": changes}
+	if args.has("enabled"):
+		var enabled := bool(args.enabled)
+		if channel is Channel and channel.is_master:
+			return {"channel": channel, "error": "Master can't be enabled or disabled"}
+		if enabled != channel.enabled:
+			cmds.append(PropertyCommand.new("Set Enabled", channel, "set_enabled", channel.enabled, enabled))
+			changes.append("enabled" if enabled else "disabled")
+	return {"channel": channel, "cmds": cmds, "changes": changes, "enabling": bool(args.get("enabled", false))}
 
 
-## `Lead: volume -12 dB, mute`, or `Lead: no change`.
-static func _summary(plan: Dictionary) -> String:
-	return "%s: %s" % [plan.channel.name, ", ".join(plan.changes) if not plan.changes.is_empty() else "no change"]
+## Compact result row for a planned channel or folder.
+static func _row(project: Project, target: Object) -> Dictionary:
+	return compact_track(target) if target is Track else compact_channel(project, target)
+
+
+## `Lead: volume -12 dB, mute`, or `Lead: no change`. Call it after the
+## commands ran: enabling something inside a disabled parent says that it is still silent.
+static func _summary(project: Project, plan: Dictionary) -> String:
+	var text := "%s: %s" % [plan.channel.name, ", ".join(plan.changes) if not plan.changes.is_empty() else "no change"]
+	return text + DisabledToolUtil.still_silent_note(project, plan.channel) if plan.enabling else text
 
 
 ## Validates the pan arguments against the target mode and builds one `set_pan_state` command.

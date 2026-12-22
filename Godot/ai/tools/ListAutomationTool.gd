@@ -8,13 +8,13 @@ func get_name() -> String:
 
 
 func get_description() -> String:
-	return "List automation lanes: per track, each lane's parameter, point count and (up to 16) its points as [position, value] (plus \"step\" when the value holds) in real units, as write_automation takes them. Omit track to list every track that has lanes."
+	return "List automation lanes: per track, each lane's parameter, point count and (up to 16) its points as [position, value] (plus \"step\" when the value holds) in real units, as write_automation takes them. Omit track to list every track that has lanes; disabled (silent) ones are then only named, in disabled_tracks, unless include_disabled is set."
 
 
 func get_parameters() -> Dictionary:
 	return {
 		"type": "object",
-		"properties": {"track": {"type": "string", "description": "Track name (optional)"}},
+		"properties": {"track": {"type": "string", "description": "Track name (optional)"}, "include_disabled": DisabledToolUtil.INCLUDE_PARAM},
 	}
 
 
@@ -27,6 +27,7 @@ func execute(args: Dictionary) -> Dictionary:
 	if project is Dictionary:
 		return project
 	var tracks: Array = []
+	var disabled := PackedStringArray()
 	if not str(args.get("track", "")).strip_edges().is_empty():
 		var track = resolve_track(project, args)
 		if track is Dictionary:
@@ -36,6 +37,9 @@ func execute(args: Dictionary) -> Dictionary:
 		for t in project.get_visual_track_list():
 			if not t.automation_lanes.is_empty():
 				tracks.append(t)
+		var shown := DisabledToolUtil.split(project, tracks, args)
+		tracks = shown.listed
+		disabled = shown.names
 	var rows: Array = []
 	for t in tracks:
 		var channel: Channel = t.get_linked_channel()
@@ -46,4 +50,7 @@ func execute(args: Dictionary) -> Dictionary:
 				row["unresolved"] = true
 			lanes.append(row)
 		rows.append({"track": t.name, "lanes": lanes})
-	return ok({"tracks": rows})
+	var data := {"tracks": rows}
+	if not disabled.is_empty():
+		data["disabled_tracks"] = disabled
+	return ok(data)

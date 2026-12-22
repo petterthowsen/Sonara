@@ -61,6 +61,10 @@ func execute(args: Dictionary) -> Dictionary:
 	var ser := ClipText.serialize(clip, opts)
 	if ser.get("ok", false):
 		data["text"] = ser.text
+	var tracks := find_clip_instances(project, clip.id).map(func(inst): return inst.track)
+	var warning := DisabledToolUtil.notes_warning(project, tracks)
+	if not warning.is_empty():
+		data["warning"] = warning
 	return ok(data)
 
 

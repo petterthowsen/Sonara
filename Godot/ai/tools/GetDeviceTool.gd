@@ -7,7 +7,7 @@ func get_name() -> String:
 
 
 func get_description() -> String:
-	return "Inspect one device (path) and a page of parameters. Default limit 32. Optional group param/cc/all and query substring. A multisample Sampler also lists its groups and zones (100 per page, zone_offset)."
+	return "Inspect one device (path) and a page of parameters. Default limit 32. Optional group param/cc/all and query substring. A multisample Sampler also lists its groups and zones (100 per page, zone_offset). channel_disabled means its channel is silent because it is disabled; the device stays loaded, so its values and key ranges are accurate."
 
 
 func get_parameters() -> Dictionary:
@@ -50,6 +50,8 @@ func execute(args: Dictionary) -> Dictionary:
 		if p is DeviceParameter:
 			params.append(DeviceToolUtil.param_dict(inst, p))
 	var data := compact_device(project, inst)
+	if DisabledToolUtil.is_disabled(project, inst.get_channel()):
+		data["channel_disabled"] = true
 	data["loading_state"] = inst.loading_state
 	data["param_count"] = page.total
 	data["offset"] = page.offset

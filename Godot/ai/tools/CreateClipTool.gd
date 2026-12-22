@@ -93,4 +93,7 @@ func execute(args: Dictionary) -> Dictionary:
 		data["text"] = ser.text
 		data["format"] = ser.kind
 	var result_text := "Created clip \"%s\" on \"%s\" %s (%d bars)" % [clip_name, track.name, placement.reason, bars]
+	var warning := DisabledToolUtil.notes_warning(project, [track])
+	if not warning.is_empty():
+		result_text += "\nWarning: " + warning
 	return ok_text(result_text, data)

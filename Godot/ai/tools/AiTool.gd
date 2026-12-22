@@ -201,6 +201,7 @@ static func compact_track(t: Track) -> Dictionary:
 			row["parent"] = parent.name
 	if t.automation_lanes.size() > 0:
 		row["lanes"] = t.automation_lanes.size()
+	row.merge(DisabledToolUtil.row_fields(t.get_project_ref(), t))
 	return row
 
 
@@ -218,7 +219,7 @@ static func compact_channel(project: Project, c: Channel) -> Dictionary:
 	for d in c.devices:
 		if d is DeviceInstance and d.device:
 			device_names.append(d.get_display_name())
-	return {
+	var row := {
 		"name": c.name,
 		"type": channel_kind(c),
 		"volume_db": c.volume,
@@ -230,6 +231,8 @@ static func compact_channel(project: Project, c: Channel) -> Dictionary:
 		"sends": sends,
 		"devices": device_names,
 	}
+	row.merge(DisabledToolUtil.row_fields(project, c))
+	return row
 
 
 ## Lowercase pan mode name used by tools: balance, combined, dual or mono.

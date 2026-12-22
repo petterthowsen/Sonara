@@ -122,7 +122,13 @@ func _tracks() -> String:
 		return "_No project open._"
 	var lines: PackedStringArray = ["| name | type | parent | channel | clips |", "|---|---|---|---|---|"]
 	var extra := 0
-	var ordered := p.get_visual_track_list()
+	var disabled := PackedStringArray()
+	var ordered: Array[Track] = []
+	for t in p.get_visual_track_list():
+		if DisabledToolUtil.is_disabled(p, t):
+			disabled.append(_md_cell(t.name))
+		else:
+			ordered.append(t)
 	for i in range(ordered.size()):
 		if i >= TABLE_CAP:
 			extra = ordered.size() - TABLE_CAP
@@ -137,6 +143,8 @@ func _tracks() -> String:
 		])
 	if extra > 0:
 		lines.append("_%d more tracks omitted._" % extra)
+	if not disabled.is_empty():
+		lines.append("\n" + DisabledToolUtil.names_line(disabled))
 	return "\n".join(lines)
 
 
@@ -149,11 +157,18 @@ func _channels() -> String:
 		"|---|---|---|---|---|---|---|---|"
 	]
 	var extra := 0
-	for i in range(p.channels.size()):
+	var disabled := PackedStringArray()
+	var enabled: Array[Channel] = []
+	for c in p.channels:
+		if DisabledToolUtil.is_disabled(p, c):
+			disabled.append(_md_cell(c.name))
+		else:
+			enabled.append(c)
+	for i in range(enabled.size()):
 		if i >= TABLE_CAP:
-			extra = p.channels.size() - TABLE_CAP
+			extra = enabled.size() - TABLE_CAP
 			break
-		var c: Channel = p.channels[i]
+		var c: Channel = enabled[i]
 		var sends: PackedStringArray = []
 		for s in c.send_channels:
 			if s is SendConfig:
@@ -165,6 +180,8 @@ func _channels() -> String:
 		])
 	if extra > 0:
 		lines.append("_%d more channels omitted._" % extra)
+	if not disabled.is_empty():
+		lines.append("\n" + DisabledToolUtil.names_line(disabled))
 	return "\n".join(lines)
 
 
