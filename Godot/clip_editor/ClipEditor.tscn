@@ -18,6 +18,7 @@
 [ext_resource type="Texture2D" uid="uid://dycjjtqnsvlib" path="res://assets/icons/chevron-up.svg" id="16_y4ojr"]
 [ext_resource type="Texture2D" uid="uid://iuil1npac1nc" path="res://assets/icons/eye.svg" id="eye_icon"]
 [ext_resource type="Texture2D" uid="uid://dwmdytxnxceax" path="res://assets/icons/layers.svg" id="layers_icon"]
+[ext_resource type="Texture2D" path="res://assets/icons/lock-open.svg" id="lock_open_icon"]
 [ext_resource type="Texture2D" uid="uid://ccmf42o4fqto1" path="res://assets/icons/pencil.svg" id="pencil_icon"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_1nvnf"]
@@ -172,6 +173,14 @@ layout_mode = 2
 tooltip_text = "Switch to Track Mode"
 toggle_mode = true
 icon = ExtResource("layers_icon")
+flat = true
+
+[node name="TrackLockToggle" type="Button" parent="HSplit/MainPanel/VBox/PanelContainer/MainHeader/MainOptions"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+toggle_mode = true
+icon = ExtResource("lock_open_icon")
 flat = true
 
 [node name="ClipNameLabel" type="Label" parent="HSplit/MainPanel/VBox/PanelContainer/MainHeader/MainOptions" unique_id=1980881076]

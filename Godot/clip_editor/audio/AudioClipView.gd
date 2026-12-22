@@ -533,6 +533,14 @@ func scroll_to_song_tick(song_tick: int) -> void:
 	set_scroll(float(song_tick) / float(grid_helper.ppq) * grid_helper.pixels_per_beat - size.x * FRAME_MARGIN)
 
 
+## Scroll so song tick `song_tick` is in the middle of the view (track mode).
+func center_on_song_tick(song_tick: int) -> void:
+	if grid_helper == null:
+		return
+	_zooming = false
+	set_scroll(float(song_tick) / float(grid_helper.ppq) * grid_helper.pixels_per_beat - size.x * 0.5)
+
+
 func _max_scroll() -> float:
 	if grid_helper == null:
 		return 0.0

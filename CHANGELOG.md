@@ -18,6 +18,7 @@ All notable user-visible changes to Sonara are listed here. The format follows
 - The assistant (and MCP clients) can play from a bar, move the playhead and stop playback (`transport`), so you can ask it to cue a passage for you.
 - `set_mixer` can change several channels in one call as one undo step, so a rebalance takes one Ctrl+Z. If any of the changes is invalid, none are made.
 - The assistant (and MCP clients) know about disabled tracks. The project overview, `read_section` and the list tools name them instead of listing them in full (`include_disabled` brings the rows back), hidden tracks are flagged, writing or placing clips on a disabled track warns that they are silent, and `analyze` names the channels that are silent because they are disabled. `set_mixer` can enable or disable tracks, channels and folders.
+- The clip editor's track mode has a lock button next to the Track Mode toggle. While it is on, selecting clips in the arranger no longer changes the tracks the editor shows, and double-clicking a clip there opens the editor on the clip's track with the clicked time in the middle of the view. Leaving track mode turns it off.
 
 ### Fixed
 

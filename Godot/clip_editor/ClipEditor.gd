@@ -15,6 +15,8 @@ signal track_mode_track_selected(track: Track)
 @onready var main_header: PanelContainer = $HSplit/MainPanel/VBox/PanelContainer/MainHeader
 @onready var main_header_options: HBoxContainer = $HSplit/MainPanel/VBox/PanelContainer/MainHeader/MainOptions
 @onready var track_mode_toggle: Button = $HSplit/MainPanel/VBox/PanelContainer/MainHeader/MainOptions/TrackModeToggle
+## Track mode only: keeps the shown tracks while clips are picked in the arranger (see track_locked).
+@onready var track_lock_toggle: Button = %TrackLockToggle
 @onready var all_visible_toggle: Button = $HSplit/LeftPanel/VBox/Header/HeaderMargin/HeaderRow/AllVisibleToggle
 @onready var all_editable_toggle: Button = $HSplit/LeftPanel/VBox/Header/HeaderMargin/HeaderRow/AllEditableToggle
 @onready var clip_name_label: Label = $HSplit/MainPanel/VBox/PanelContainer/MainHeader/MainOptions/ClipNameLabel
@@ -107,6 +109,17 @@ var cursor_position_ticks: int = 0:
 # Track-mode state
 var track_mode: bool = false  # True when editing multiple clips across different tracks
 
+const LOCK_ON := preload("res://assets/icons/lock.svg")
+const LOCK_OFF := preload("res://assets/icons/lock-open.svg")
+
+## Track lock: the arranger's clip selection no longer rebinds this editor, and double-clicking a
+## clip there goes to its track and the clicked time (open_locked). Only on in track mode: leaving
+## it (or closing the project) releases the lock.
+var track_locked: bool = false:
+	set(on):
+		track_locked = on and track_mode
+		_update_lock_toggle()
+
 # Persisted state to support manual toggle behavior
 var last_track_mode_tracks: Array[Track] = []
 var last_track_mode_selected_track: Track = null
@@ -166,6 +179,7 @@ func _ready():
 	if track_mode_toggle:
 		track_mode_toggle.toggled.connect(_on_track_mode_toggle_toggled)
 		_update_mode_ui()
+	track_lock_toggle.toggled.connect(func(on: bool) -> void: track_locked = on)
 	
 	var audition_on: bool = Sonara.get_config(AUDITION_CONFIG_KEY, false)
 	audition_toggle.set_pressed_no_signal(audition_on)
@@ -240,6 +254,14 @@ func _on_editor_clips_selected(clips: Array[ClipInstance], multi_track: bool):
 	if not sel_track_names.is_empty():
 		log.info("  - Selection tracks: [%s]" % [", ".join(sel_track_names)])
 	
+	# Locked: keep showing the same tracks. The clips are still remembered per track, for the
+	# switch back to clip mode.
+	if track_locked:
+		for ci in clips:
+			if ci and ci.track:
+				last_active_clip_by_track[ci.track] = ci
+		return
+
 	# Store pending data - will bind when we become visible
 	pending_clips = clips
 	pending_multi_track = multi_track
@@ -1868,10 +1890,52 @@ func _update_mode_ui():
 		track_mode_toggle.tooltip_text = "Switch to Clip Mode" if track_mode else "Switch to Track Mode"
 		# Disable only when neither a selection nor remembered tracks exist
 		track_mode_toggle.disabled = selected_clips.is_empty() and pending_clips.is_empty() and last_track_mode_tracks.is_empty()
+	if not track_mode:
+		track_locked = false
+	_update_lock_toggle()
 	if clip_name_label:
 		clip_name_label.visible = not track_mode
 		_update_clip_name()
 	log.info("  - UI mode: %s, left_panel=%s, toggle_disabled=%s" % ["TRACK" if track_mode else "CLIP", str(left_panel.visible if left_panel else false), str(track_mode_toggle.disabled if track_mode_toggle else false)])
+
+
+func _update_lock_toggle() -> void:
+	if track_lock_toggle == null:
+		return
+	track_lock_toggle.visible = track_mode
+	track_lock_toggle.set_pressed_no_signal(track_locked)
+	track_lock_toggle.icon = LOCK_ON if track_locked else LOCK_OFF
+	track_lock_toggle.tooltip_text = "Unlock: selecting clips in the arranger changes the shown tracks" if track_locked \
+			else "Lock: keep the shown tracks, and double-click a clip in the arranger to go to its track and time"
+
+
+## The track lock is on and `instance` was double-clicked in the arranger at `song_tick`: select
+## its track, as a click in the track list does, and centre the view on that time. False when the
+## lock is off or the track is not listed; the caller then opens the clip the usual way.
+func open_locked(instance: ClipInstance, song_tick: int) -> bool:
+	if not track_locked or instance == null or not _listed_tracks().has(instance.track):
+		return false
+	var track := instance.track
+	selected_clips = [instance]
+	last_active_clip_by_track[track] = instance
+	midi_editor.last_interaction_track = track
+	midi_editor.last_interaction_song_tick = song_tick
+	_on_track_selector_track_selected(track)
+	_center_on_clip_time(instance, song_tick)
+	return true
+
+
+## Waits a frame first: the caller shows this editor after open_locked, and the containers only
+## get their sizes (which centring needs) once it is visible.
+func _center_on_clip_time(instance: ClipInstance, song_tick: int) -> void:
+	await get_tree().process_frame
+	if not track_mode or midi_editor.focus_track != instance.track:
+		return
+	if audio_view_shown:
+		audio_view.center_on_song_tick(song_tick)
+	else:
+		midi_editor.center_on_song_tick(song_tick)
+		midi_editor.scroll_to_played_notes(instance)
 
 
 ## Header label: the bound clip's name in clip mode, kept current when it is renamed.

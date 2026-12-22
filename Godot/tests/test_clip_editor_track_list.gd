@@ -40,6 +40,7 @@ func run_tests() -> void:
 	await _test_global_toggles()
 	await _test_clip_strip_follows_mode()
 	await _test_focus_editor_follows_instances()
+	await _test_track_lock()
 
 
 func _tracks(n: int) -> Array:
@@ -794,4 +795,41 @@ func _test_focus_editor_follows_instances() -> void:
 	await process_frame
 	_assert(not editor.clip_instances.has(other_created), "instances of a track that is no longer focused are not followed")
 	setup.editor.queue_free()
+	await process_frame
+
+
+## Track lock: arranger selections leave the tracks alone, a double-clicked clip selects its track
+## and centres its time, and leaving track mode releases the lock.
+func _test_track_lock() -> void:
+	var setup := await _make_editor_setup(3)
+	var ce: Object = setup.editor
+	var midi: Object = setup.midi
+	var t: Array = setup.tracks
+	var late: Object = t[1].create_clip_instance(setup.cis[1].clip, 3840 * 20, 3840)
+	_assert(not ce.track_lock_toggle.visible, "no lock button in clip mode")
+	await _open_track_mode(setup, [0, 1])
+	_assert(ce.track_lock_toggle.visible, "track mode shows the lock button")
+	_assert(not ce.open_locked(late, 3840 * 20), "unlocked: a double-click opens the clip the usual way")
+
+	ce.track_lock_toggle.button_pressed = true
+	_assert(ce.track_locked, "the button turns the lock on")
+	ce._on_editor_clips_selected(_typed_instances([setup.cis[2]]), false)
+	await process_frame
+	_assert(ce.track_mode and ce.pending_clips.is_empty() and midi.focus_track == t[0],
+		"locked: an arranger selection does not rebind the editor")
+
+	var tick := 3840 * 20 + 960
+	_assert(ce.open_locked(late, tick), "locked: a double-click is handled by the lock")
+	await process_frame
+	await process_frame
+	_assert(midi.focus_track == t[1] and ce.track_selector.selected_track == t[1], "the clip's track is selected")
+	_assert(ce.track_toggles.is_on(t[0], 0), "the other shown tracks stay shown")
+	var middle: float = midi.target_scroll_horizontal + midi.h_scroll.size.x * 0.5
+	_assert(absf(middle - midi.grid_helper.ticks_to_pixels(tick)) < 1.0, "the clicked time is centred")
+
+	ce.track_mode_toggle.button_pressed = false
+	await process_frame
+	_assert(not ce.track_locked and not ce.track_lock_toggle.visible, "leaving track mode releases the lock")
+	_assert(ce.bound_clip_instance == late, "clip mode opens the clip that was double-clicked")
+	ce.queue_free()
 	await process_frame

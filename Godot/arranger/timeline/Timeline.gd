@@ -1769,13 +1769,19 @@ func is_local_position_on_clip(local_pos: Vector2) -> bool:
 
 
 ## Bind the clip menu to the clicked instance (or current selection) and popup at the cursor.
-## Double-click on a MIDI clip: select only it and open it in the clip editor.
+## Double-click on a clip: select only it and open it in the clip editor. With the editor's track
+## lock on, the editor keeps its tracks and goes to the clip's track and the clicked time.
 func _on_clip_open_in_editor_requested(clip_ui: TimelineClip) -> void:
 	var instance := clip_ui.clip_instance if clip_ui else null
 	if not instance or not instance.clip:
 		return
 	if clip_selection_manager:
 		clip_selection_manager.select_only(instance)
+	if Sonara.editor:
+		var song_tick := clampi(pixels_to_ticks(get_local_mouse_position().x), instance.start_ticks, instance.get_end_ticks())
+		if Sonara.editor.clip_editor.open_locked(instance, song_tick):
+			Sonara.editor.show_clip_editor()
+			return
 	if instance.clip.type == Clip.ClipType.AUDIO:
 		# The audio view (spec 062) frames the played part itself; no note-editor focus tick.
 		if Sonara.editor:

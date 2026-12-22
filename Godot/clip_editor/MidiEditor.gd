@@ -877,23 +877,42 @@ func focus_content_tick(content_tick: int) -> void:
 func frame_clip_instance() -> void:
 	if track_mode or not clip_instance or not grid_helper:
 		return
-	var range_start := clip_instance.clip_offset
-	var range_end := range_start + clip_instance.duration_ticks
-	var pitches: Array[int] = []
-	if clip:
-		for n in clip.midi_notes:
-			if n.start_tick < range_end and n.start_tick + n.duration_ticks > range_start:
-				pitches.append(n.note)
-	var note := 60
-	if not pitches.is_empty():
-		pitches.sort()
-		@warning_ignore("integer_division")
-		note = pitches[pitches.size() / 2]
-	scroll_to_note(note)
-	target_scroll_horizontal = max(0.0, grid_helper.ticks_to_pixels(range_start))
+	var note := _median_played_pitch(clip_instance)
+	scroll_to_note(note if note >= 0 else 60)
+	target_scroll_horizontal = max(0.0, grid_helper.ticks_to_pixels(clip_instance.clip_offset))
 	if pending_focus_tick >= 0:
 		focus_content_tick(pending_focus_tick)
 		pending_focus_tick = -1
+
+
+## Median pitch of the notes `instance` plays, -1 when it plays none.
+static func _median_played_pitch(instance: ClipInstance) -> int:
+	if instance == null or instance.clip == null:
+		return -1
+	var range_start := instance.clip_offset
+	var range_end := range_start + instance.duration_ticks
+	var pitches: Array[int] = []
+	for n in instance.clip.midi_notes:
+		if n.start_tick < range_end and n.start_tick + n.duration_ticks > range_start:
+			pitches.append(n.note)
+	if pitches.is_empty():
+		return -1
+	pitches.sort()
+	@warning_ignore("integer_division")
+	return pitches[pitches.size() / 2]
+
+
+## Centre vertically on the notes `instance` plays; stays put when it plays none.
+func scroll_to_played_notes(instance: ClipInstance) -> void:
+	var note := _median_played_pitch(instance)
+	if note >= 0:
+		scroll_to_note(note)
+
+
+## Scroll horizontally so `song_tick` is in the middle of the view (track mode).
+func center_on_song_tick(song_tick: int) -> void:
+	if grid_helper:
+		target_scroll_horizontal = maxf(0.0, grid_helper.ticks_to_pixels(maxi(0, song_tick)) - h_scroll.size.x * 0.5)
 
 
 ## Scroll horizontally so `song_tick` is at the left edge (track mode: ticks are song ticks).
