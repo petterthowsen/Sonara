@@ -7,7 +7,11 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GODOT_DIR="$(dirname "$SCRIPT_DIR")"
 FIXTURES="$SCRIPT_DIR/fixtures/dawproject"
+ROOT="$(dirname "$GODOT_DIR")"
 cd "$GODOT_DIR"
+
+# $GODOT, else the project's bin/godot link (see AGENTS.md), else godot on PATH.
+GODOT="${GODOT:-$([ -x "$ROOT/bin/godot" ] && echo "$ROOT/bin/godot" || echo godot)}"
 
 if ! command -v xmllint >/dev/null; then
 	echo "xmllint not found - install libxml2-utils" >&2
@@ -18,7 +22,7 @@ APP_NAME="$(sed -n 's/^config\/name="\(.*\)"/\1/p' project.godot)"
 OUT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/$APP_NAME/dawproject_export"
 rm -f "$OUT_DIR"/*.dawproject
 
-output="$(godot --headless --path . -s tests/test_dawproject_export.gd -- --test 2>&1)"
+output="$("$GODOT" --headless --path . -s tests/test_dawproject_export.gd -- --test 2>&1)"
 status=$?
 if [ "$status" -ne 0 ] || grep -qE 'SCRIPT ERROR|Failed to load script' <<<"$output"; then
 	echo "$output"

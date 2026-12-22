@@ -3,11 +3,13 @@
 # bundles or links (Rust crates, sfizz's C++ libraries, Godot and its components, Godot addons).
 # Run it before packaging a release and ship the file with the binaries.
 #
-# Needs: cargo-about (`cargo install cargo-about --locked --features cli`), godot 4.7 on PATH,
+# Needs: cargo-about (`cargo install cargo-about --locked --features cli`), godot 4.7 (bin/godot or on PATH),
 # and a built Engine (so the sfizz checkout exists).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# $GODOT, else the project's bin/godot link (see AGENTS.md), else godot on PATH.
+GODOT="${GODOT:-$([ -x "$ROOT/bin/godot" ] && echo "$ROOT/bin/godot" || echo godot)}"
 OUT="$ROOT/THIRD_PARTY_LICENSES"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -34,7 +36,7 @@ SFIZZ="$(dirname "$(dirname "$SFIZZ_SYS")")/vendor/sfizz"
 [ -f "$SFIZZ/LICENSE" ] || { echo "sfizz sources not found at $SFIZZ" >&2; exit 1; }
 
 # Godot engine and its bundled components.
-godot --headless --path "$ROOT/Godot" -s ../scripts/godot_licenses.gd -- --test --out="$TMP/godot.txt" >/dev/null 2>&1
+"$GODOT" --headless --path "$ROOT/Godot" -s ../scripts/godot_licenses.gd -- --test --out="$TMP/godot.txt" >/dev/null 2>&1
 [ -s "$TMP/godot.txt" ] || { echo "Godot license export failed" >&2; exit 1; }
 
 {

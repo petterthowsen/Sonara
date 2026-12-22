@@ -23,13 +23,14 @@ cargo fmt
 Godot UI:
 
 ```bash
-godot --path Godot                               # run the app; it attaches to a running engine or starts Engine/target/release/engine itself
-godot --headless --path Godot -s path/to/script.gd -- --test  # script path relative to Godot/
+bin/godot --path Godot                           # run the app; it attaches to a running engine or starts Engine/target/release/engine itself
+bin/godot --headless --path Godot -s path/to/script.gd -- --test  # script path relative to Godot/
 Godot/tests/run_all.sh                           # run every test_*.gd script (3 in parallel) and report a summary
 Godot/tests/run_all.sh clip_drag pan             # only scripts whose path contains one of these words
 Godot/tests/run_all.sh -j1                       # serial (or -jN / TEST_JOBS=N); each script costs ~2.7 s of Godot startup
 ```
 
+- The project targets Godot 4.7. `bin/godot` is a git-ignored symlink to a local 4.7 binary; create it once per checkout or worktree with `mkdir -p bin && ln -s /path/to/Godot_v4.7-stable_linux.x86_64 bin/godot`. The test and release scripts use `$GODOT` if set, then `bin/godot`, then `godot` on `PATH`. Don't run the project with a bare `godot`: it may be another version.
 - Test scripts (`test_*.gd`, found in `Godot/tests/` and `Godot/ai/tests/`) extend `TestBase` (`Godot/tests/TestBase.gd`), which supplies `_assert()` and the pass/fail exit code. The `-- --test` after the script path is required: autoloads check `Utils.is_test_mode()` and skip side effects (real config I/O, asset scans, physical MIDI enumeration, OSC sockets) that don't work headless or in a shared dev environment.
 
 ## Architecture

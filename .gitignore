@@ -5,6 +5,9 @@ Engine/*.pdb
 Engine/logs/*.log
 Engine/logs/plugins/
 
+# Local link to the Godot version the project targets (see AGENTS.md)
+/bin/godot
+
 # Godot 4+ specific ignores
 Godot/.godot/
 Godot/.nomedia

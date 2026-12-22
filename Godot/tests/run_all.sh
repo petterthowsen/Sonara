@@ -10,7 +10,11 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GODOT_DIR="$(dirname "$SCRIPT_DIR")"
+ROOT="$(dirname "$GODOT_DIR")"
 cd "$GODOT_DIR"
+
+# $GODOT, else the project's bin/godot link (see AGENTS.md), else godot on PATH.
+GODOT="${GODOT:-$([ -x "$ROOT/bin/godot" ] && echo "$ROOT/bin/godot" || echo godot)}"
 
 JOBS="${TEST_JOBS:-3}"
 FILTERS=()
@@ -25,7 +29,7 @@ done
 LOG_FILE="logs/tests_last.log"
 mkdir -p logs
 exec > >(tee "$LOG_FILE") 2>&1
-echo "Test run started $(date '+%Y-%m-%d %H:%M:%S') (jobs: $JOBS)"
+echo "Test run started $(date '+%Y-%m-%d %H:%M:%S') (jobs: $JOBS, Godot $("$GODOT" --version))"
 
 mapfile -t TEST_SCRIPTS < <(find . -name 'test_*.gd' -not -path './addons/*' | sort)
 if [ "${#FILTERS[@]}" -gt 0 ]; then
@@ -50,7 +54,7 @@ trap 'rm -rf "$RESULT_DIR"' EXIT
 run_one() {
 	local idx="$1" rel="$2"
 	local output status
-	output="$(godot --headless --path . -s "$rel" -- --test 2>&1)"
+	output="$("$GODOT" --headless --path . -s "$rel" -- --test 2>&1)"
 	status=$?
 	printf '%s\n' "$output" >"$RESULT_DIR/$idx.out"
 	# Compile errors don't fail _assert(), so a broken script can still exit 0; catch them here.

@@ -87,7 +87,7 @@ check DAWproject exports against the schema in tests (Arch: `libxml2`).
 cd Engine && cargo build --release --bins && cd ..   # engine + plugin_host
 
 # UI: open Godot/ in the Godot editor, or:
-godot --path Godot
+godot --path Godot   # Godot 4.7
 ```
 
 The UI starts `Engine/target/release/engine` itself when no engine is running, and stops it when

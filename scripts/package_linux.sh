@@ -8,14 +8,15 @@
 # install scripts, desktop files, licenses, the changelog and the `channel` file, then tar and checksum.
 # CI runs this same script (.github/workflows/release.yml).
 #
-# Needs: cargo and the engine's build prerequisites (AGENTS.md), godot 4.7 with its export
-# templates installed, ldd, tar, sha256sum. Builds into dist/ and its own cargo target dir, so
+# Needs: cargo and the engine's build prerequisites (AGENTS.md), godot 4.7 (bin/godot or on PATH)
+# with its export templates installed, ldd, tar, sha256sum. Builds into dist/ and its own cargo target dir, so
 # your dev Engine/target is not rebuilt with different flags. Set CARGO_BUILD_JOBS to limit load.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CHANNEL=github
-GODOT="${GODOT:-godot}"
+# $GODOT, else the project's bin/godot link (see AGENTS.md), else godot on PATH.
+GODOT="${GODOT:-$([ -x "$ROOT/bin/godot" ] && echo "$ROOT/bin/godot" || echo godot)}"
 SKIP_BUILD=0
 while [ $# -gt 0 ]; do
     case "$1" in
