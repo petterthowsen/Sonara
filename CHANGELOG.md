@@ -6,6 +6,8 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0-beta.1] - 2026-12-22
+
 ### Added
 
 - View > Track Visibility can show only the tracks with content: anywhere in the song, in the selected range (also in the ruler's context menu) or at the playhead, or hide just the empty ones. Folders and groups around a track with content stay visible, and an action that would leave no track listed does nothing.
