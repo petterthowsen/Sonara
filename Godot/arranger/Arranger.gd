@@ -1145,6 +1145,7 @@ func _on_loop_changed(enabled: bool, start: int, end: int) -> void:
 
 
 const RULER_MENU_LOOP_SELECTED := 0
+const RULER_MENU_CONTENT_RANGE := 1
 
 var _ruler_menu: PopupMenu
 
@@ -1166,12 +1167,16 @@ func _on_ruler_context_menu_requested(global_pos: Vector2) -> void:
 	_ruler_menu.add_item("Loop Selected Region", RULER_MENU_LOOP_SELECTED)
 	var has_selection: bool = Sonara.editor.has_loop_selection()
 	_ruler_menu.set_item_disabled(_ruler_menu.get_item_index(RULER_MENU_LOOP_SELECTED), not has_selection)
+	_ruler_menu.add_item("Show Only Tracks With Content in Selected Range", RULER_MENU_CONTENT_RANGE)
+	_ruler_menu.set_item_disabled(_ruler_menu.get_item_index(RULER_MENU_CONTENT_RANGE), not has_selection)
 	ContextMenuPopup.popup_at_point(_ruler_menu, global_pos)
 
 
 func _on_ruler_menu_id_pressed(id: int) -> void:
 	if id == RULER_MENU_LOOP_SELECTED:
 		Sonara.editor.loop_selected_region()
+	elif id == RULER_MENU_CONTENT_RANGE:
+		Sonara.editor.run_visibility_action("visibility_show_content_range")
 
 
 ## Handle a loop triangle drag on the ruler.

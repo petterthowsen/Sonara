@@ -548,6 +548,57 @@ func _held_modifier_keys(key: InputEventKey) -> Array[int]:
 	return out
 
 
+## Spec 065: the hotkey actions `run_visibility_action` takes, shared with the menus.
+const VISIBILITY_ACTIONS: Array[String] = [
+	"visibility_show_all", "visibility_restore_previous", "visibility_show_content",
+	"visibility_show_content_range", "visibility_show_content_playhead", "visibility_hide_empty",
+]
+const VISIBILITY_MESSAGE_SECONDS := 4.0
+
+var _visibility_message_timer: Timer
+
+
+## Run one of VISIBILITY_ACTIONS on the open project. Hotkeys, the View menu and the ruler menu all
+## come through here.
+func run_visibility_action(id: String) -> void:
+	if project == null:
+		return
+	match id:
+		"visibility_show_all":
+			TrackVisibility.show_all(project)
+		"visibility_restore_previous":
+			TrackVisibility.restore_previous(project)
+		"visibility_show_content":
+			if not TrackVisibility.show_only_with_content(project):
+				_show_visibility_message("No tracks to show: no enabled track has clips")
+		"visibility_show_content_range":
+			if not has_loop_selection():
+				_show_visibility_message("Select a time range first (Ctrl+drag on the ruler)")
+				return
+			var r := get_time_range()
+			if not TrackVisibility.show_only_with_content_in(project, r.start, r.end):
+				_show_visibility_message("No tracks to show: no enabled track has clips in the selected range")
+		"visibility_show_content_playhead":
+			if not TrackVisibility.show_only_with_content_at(project, playhead_ticks):
+				_show_visibility_message("No tracks to show: no enabled track has clips at the playhead")
+		"visibility_hide_empty":
+			if not TrackVisibility.hide_without_content(project):
+				_show_visibility_message("Nothing hidden: no visible track has clips")
+
+
+## Show `text` in the help bar for a few seconds. Logged too, because the bar can be turned off.
+func _show_visibility_message(text: String) -> void:
+	logger.info(text)
+	if _visibility_message_timer == null:
+		_visibility_message_timer = Timer.new()
+		_visibility_message_timer.one_shot = true
+		add_child(_visibility_message_timer)
+		_visibility_message_timer.timeout.connect(
+			func() -> void: Hotkeys.clear_hint(_visibility_message_timer))
+	Hotkeys.show_hint(text, _visibility_message_timer)
+	_visibility_message_timer.start(VISIBILITY_MESSAGE_SECONDS)
+
+
 ## Visibility preset hotkeys (spec 047). They call TrackVisibility directly, so they work while
 ## the Track List panel is hidden. Returns true when the event was consumed.
 func _handle_visibility_hotkey(event: InputEvent) -> bool:
@@ -557,9 +608,10 @@ func _handle_visibility_hotkey(event: InputEvent) -> bool:
 	if not key.pressed and _vis_groups_shown.size() > 0 and _vis_group_modifiers.has(key.keycode):
 		_vis_groups_shown.clear()
 		return false
-	if Hotkeys.pressed(event, "visibility_show_all"):
-		TrackVisibility.show_all(project)
-		return true
+	for id in VISIBILITY_ACTIONS:
+		if Hotkeys.pressed(event, id):
+			run_visibility_action(id)
+			return true
 	if Hotkeys.pressed(event, "visibility_preset_next"):
 		TrackVisibility.step_preset(project, 1)
 		return true

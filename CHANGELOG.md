@@ -8,6 +8,8 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ### Added
 
+- View > Track Visibility can show only the tracks with content: anywhere in the song, in the selected range (also in the ruler's context menu) or at the playhead, or hide just the empty ones. Folders and groups around a track with content stay visible, and an action that would leave no track listed does nothing.
+- Restore Previous Visibility brings back the hidden tracks and preset from before the last show all, preset or show-only change, without undoing later edits. Run it again to switch back. All these actions can be bound to hotkeys.
 - The assistant (and MCP clients) can write automation (#101): fades, sweeps, swells and gates on volume, pan, sends, CCs and device parameters, in real units over a bar range. The lane is created if it is missing, points outside the range are kept, and each write is one undo step. Automation positions the assistant reads now follow time signature changes, like the ruler.
 - `analyze` can render from a few bars before the range instead of from the start of the song (`pre_roll_bars`), which makes it much faster late in a long song. The result then says that notes held since before that point are missing.
 - MCP clients that ask for progress get it while an analysis renders.

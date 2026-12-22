@@ -45,8 +45,11 @@ static func hidden_changes(project: Project, hidden_ids: Array) -> VisibilitySta
 
 
 ## Hide exactly `hidden_ids` as one undo step. The active preset is left alone.
-static func apply_hidden_set(project: Project, hidden_ids: Array, label: String = "Change Track Visibility") -> void:
-	_execute(project, label, hidden_changes(project, hidden_ids), project.visibility_presets.active_index)
+## `remember` and `focus` as in `_execute`.
+static func apply_hidden_set(project: Project, hidden_ids: Array, label: String = "Change Track Visibility",
+		remember: bool = true, focus: bool = false) -> void:
+	_execute(project, label, hidden_changes(project, hidden_ids), project.visibility_presets.active_index,
+		remember, focus)
 
 
 ## Make every track visible and clear the active preset, as one undo step.
@@ -112,6 +115,63 @@ static func step_preset(project: Project, direction: int) -> void:
 		apply_preset(project, next - 1)
 
 
+## Spec 065: true when a clip on `track` overlaps `[start, end)`. Muted clips count; automation
+## does not. A position is the range `[tick, tick + 1)`.
+static func has_clip_in(track: Track, start: int, end: int) -> bool:
+	for instance in track.clip_instances:
+		if instance.start_ticks < end and instance.get_end_ticks() > start:
+			return true
+	return false
+
+
+## Show only the tracks that have clips anywhere (plus the folders and groups around them). One undo
+## step. Returns false, and changes nothing, when that would leave the arranger with no track.
+static func show_only_with_content(project: Project) -> bool:
+	return _apply_content_hidden(project, "Show Only Tracks With Content",
+		_ids_without_content(project, func(t: Track) -> bool: return not t.clip_instances.is_empty()))
+
+
+## `show_only_with_content`, counting only clips that overlap `[start, end)`.
+static func show_only_with_content_in(project: Project, start: int, end: int) -> bool:
+	return _apply_content_hidden(project, "Show Only Tracks With Content",
+		_ids_without_content(project, func(t: Track) -> bool: return has_clip_in(t, start, end)))
+
+
+## `show_only_with_content`, counting only clips at `tick`.
+static func show_only_with_content_at(project: Project, tick: int) -> bool:
+	return show_only_with_content_in(project, tick, tick + 1)
+
+
+## Hide the tracks without clips and leave every other track as it is. Same return as above.
+static func hide_without_content(project: Project) -> bool:
+	var ids := _ids_without_content(project,
+		func(t: Track) -> bool: return not t.clip_instances.is_empty())
+	ids.append_array(capture(project))
+	return _apply_content_hidden(project, "Hide Tracks Without Content", ids)
+
+
+## True when there is a remembered state that differs from the current one.
+static func can_restore_previous(project: Project) -> bool:
+	var previous := project.previous_visibility
+	if previous.is_empty():
+		return false
+	return hidden_changes(project, previous["hidden"]) != null \
+		or _previous_preset_index(project) != project.visibility_presets.active_index
+
+
+## Go back to the hidden tracks and active preset from before the last set-wide change, and
+## remember the replaced state, so running it again switches back. One undo step. Returns false
+## when there is nothing to restore.
+static func restore_previous(project: Project) -> bool:
+	if not can_restore_previous(project):
+		return false
+	var current := _visibility_state(project)
+	_execute(project, "Restore Previous Visibility",
+		hidden_changes(project, project.previous_visibility["hidden"]), _previous_preset_index(project), false)
+	project.previous_visibility = current
+	return true
+
+
 ## Shift-click on a track's toggle: show `track` with its ancestors and descendants and hide every
 ## other track. When that is already the visible state, show all tracks instead. One undo step; the
 ## active preset is left alone.
@@ -124,7 +184,7 @@ static func show_only(project: Project, track: Track) -> void:
 	for other in project.tracks:
 		if not visible_targets.has(target_of(project, other)):
 			hidden_ids.append(other.id)
-	apply_hidden_set(project, hidden_ids, "Show Only Track")
+	apply_hidden_set(project, hidden_ids, "Show Only Track", true, true)
 
 
 ## True when `track`'s branch (the track, its ancestors, its descendants) is the only visible part
@@ -145,7 +205,7 @@ static func show_branch(project: Project, track: Track) -> void:
 	for other in project.tracks:
 		if other.hidden and not shown_targets.has(target_of(project, other)):
 			hidden_ids.append(other.id)
-	apply_hidden_set(project, hidden_ids, "Show Branch")
+	apply_hidden_set(project, hidden_ids, "Show Branch", false)
 
 
 ## True while `track` itself is visible but at least one of its descendants is hidden.
@@ -234,8 +294,13 @@ static func save_preset(project: Project) -> void:
 
 
 ## Execute `visibility` (may be null) together with a switch of the active preset to
-## `active_index` (when it differs) as one history entry.
-static func _execute(project: Project, label: String, visibility: VisibilityStateCommand, active_index: int) -> void:
+## `active_index` (when it differs) as one history entry. With `remember`, a change of hidden tracks
+## records the replaced state for Restore Previous Visibility; `focus` marks a focus action.
+static func _execute(project: Project, label: String, visibility: VisibilityStateCommand, active_index: int,
+		remember: bool = true, focus: bool = false) -> void:
+	var remembering := remember and visibility != null
+	if remembering:
+		_remember(project)
 	var cmds: Array[Command] = []
 	if visibility != null:
 		visibility.name = label
@@ -247,6 +312,36 @@ static func _execute(project: Project, label: String, visibility: VisibilityStat
 		after["active"] = active_index
 		cmds.append(VisibilityPresetsStateCommand.new(label, presets, before, after))
 	HistoryUtil.execute_many(label, cmds)
+	if remembering:
+		project.focus_visibility = capture(project) if focus else null
+
+
+## Called before a set-wide change. While the current state is the untouched result of a focus
+## action, the state from before that action stays the remembered one.
+static func _remember(project: Project) -> void:
+	if project.focus_visibility != null and project.focus_visibility == capture(project):
+		return
+	project.previous_visibility = _visibility_state(project)
+
+
+static func _visibility_state(project: Project) -> Dictionary:
+	var presets := project.visibility_presets
+	var index := presets.active_index
+	var active := index >= 0 and index < presets.count()
+	return {
+		"hidden": capture(project),
+		"preset_index": index if active else -1,
+		"preset_name": str(presets.get_preset(index)["name"]) if active else "",
+	}
+
+
+## The remembered preset's index, or -1 when it was deleted, moved or renamed since.
+static func _previous_preset_index(project: Project) -> int:
+	var presets := project.visibility_presets
+	var index: int = project.previous_visibility["preset_index"]
+	if index < 0 or index >= presets.count():
+		return -1
+	return index if str(presets.get_preset(index)["name"]) == project.previous_visibility["preset_name"] else -1
 
 
 ## Record an edit of the preset list that was already applied, if it changed anything.
@@ -256,6 +351,51 @@ static func _record_presets(project: Project, label: String, before: Dictionary)
 		return
 	var cmd := VisibilityPresetsStateCommand.new(label, project.visibility_presets, before, after)
 	HistoryUtil.record(cmd)
+
+
+## IDs of the tracks that are not kept: neither their target nor that of anything inside them
+## belongs to a track for which `matches` is true. By target, so a shared channel stays visible.
+static func _ids_without_content(project: Project, matches: Callable) -> Array[int]:
+	var kept := {}
+	for track in project.tracks:
+		if not matches.call(track):
+			continue
+		var t: Track = track
+		var seen := 0
+		while t != null and seen < 64:
+			kept[target_of(project, t)] = true
+			t = project.get_track_by_id(t.parent_track_id) if t.parent_track_id >= 0 else null
+			seen += 1
+	var ids: Array[int] = []
+	for track in project.tracks:
+		if not kept.has(target_of(project, track)):
+			ids.append(track.id)
+	return ids
+
+
+## Hide exactly `hidden_ids`, unless the arranger would then list no track.
+static func _apply_content_hidden(project: Project, label: String, hidden_ids: Array[int]) -> bool:
+	if not _any_listed_with(project, hidden_ids):
+		return false
+	apply_hidden_set(project, hidden_ids, label, true, true)
+	return true
+
+
+## Whether the arranger would list any track with `hidden_ids` hidden. Show Hidden Tracks is not
+## taken into account; Show Disabled Tracks is.
+static func _any_listed_with(project: Project, hidden_ids: Array[int]) -> bool:
+	var show_disabled := bool(project.arranger_view.get("show_disabled", false))
+	for track in project.tracks:
+		if not show_disabled and ItemVisibility.track_disabled(project, track):
+			continue
+		var t: Track = track
+		var seen := 0
+		while t != null and seen < 64 and not hidden_ids.has(t.id):
+			t = project.get_track_by_id(t.parent_track_id) if t.parent_track_id >= 0 else null
+			seen += 1
+		if t == null:
+			return true
+	return false
 
 
 ## Set of visibility targets for `track`, its descendants and (with `with_ancestors`) its ancestors.

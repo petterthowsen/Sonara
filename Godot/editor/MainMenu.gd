@@ -9,6 +9,19 @@ const VIEW_TOGGLE_INFO_PANEL := 1000
 const VIEW_TOGGLE_LEFT_DOCK := 1001
 const VIEW_TOGGLE_RIGHT_DOCK := 1002
 const VIEW_TOGGLE_STAGE := 1003
+## View menu id of the Track Visibility submenu (spec 065).
+const VIEW_TRACK_VISIBILITY := 1004
+
+## Track Visibility items, [label, Editor.run_visibility_action id]; an empty entry is a separator.
+const VISIBILITY_ITEMS := [
+	["Show All Tracks", "visibility_show_all"],
+	["Restore Previous Visibility", "visibility_restore_previous"],
+	[],
+	["Show Only Tracks With Content", "visibility_show_content"],
+	["Show Only Tracks With Content in Selected Range", "visibility_show_content_range"],
+	["Show Only Tracks With Content at Playhead", "visibility_show_content_playhead"],
+	["Hide Tracks Without Content", "visibility_hide_empty"],
+]
 
 enum MENU { File, Edit, View, AI, Help }
 
@@ -32,6 +45,7 @@ var _current_dialog_mode: DialogMode
 var _pending_import_path: String
 var _file_dialog: FileDialog
 var _view_menu: PopupMenu
+var _visibility_menu: PopupMenu
 var _recent_menu: PopupMenu
 var _ai_menu: PopupMenu
 var _help_menu: PopupMenu
@@ -76,6 +90,10 @@ func _ready() -> void:
 	_view_menu.name = "View"
 	add_child(_view_menu)
 	_view_menu.about_to_popup.connect(_rebuild_view_menu)
+	_visibility_menu = PopupMenu.new()
+	_visibility_menu.name = "TrackVisibility"
+	_view_menu.add_child(_visibility_menu)
+	_visibility_menu.id_pressed.connect(_on_visibility_item_pressed)
 
 	_ai_menu = PopupMenu.new()
 	_ai_menu.name = "AI"
@@ -326,6 +344,31 @@ func _rebuild_view_menu() -> void:
 	_view_menu.add_separator()
 	_view_menu.add_check_item("Stage", VIEW_TOGGLE_STAGE)
 	_view_menu.set_item_checked(_view_menu.get_item_index(VIEW_TOGGLE_STAGE), DeviceWindowManager.is_stage_open())
+	_view_menu.add_separator()
+	_rebuild_visibility_menu()
+	_view_menu.add_submenu_node_item("Track Visibility", _visibility_menu, VIEW_TRACK_VISIBILITY)
+
+
+## Refill the Track Visibility submenu; items that can't do anything right now are greyed out.
+func _rebuild_visibility_menu() -> void:
+	_visibility_menu.clear()
+	var project: Project = Sonara.editor.project
+	for i in VISIBILITY_ITEMS.size():
+		var item: Array = VISIBILITY_ITEMS[i]
+		if item.is_empty():
+			_visibility_menu.add_separator()
+			continue
+		_visibility_menu.add_item(item[0], i)
+		var disabled := project == null
+		if not disabled and item[1] == "visibility_restore_previous":
+			disabled = not TrackVisibility.can_restore_previous(project)
+		elif not disabled and item[1] == "visibility_show_content_range":
+			disabled = not Sonara.editor.has_loop_selection()
+		_visibility_menu.set_item_disabled(_visibility_menu.get_item_index(i), disabled)
+
+
+func _on_visibility_item_pressed(item_id: int) -> void:
+	Sonara.editor.run_visibility_action(VISIBILITY_ITEMS[item_id][1])
 
 
 ## Toggle the dock panel behind the pressed View item.

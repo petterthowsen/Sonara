@@ -115,6 +115,12 @@ var key_change_map: KeyChangeMap = KeyChangeMap.new():
 ## Spec 047: named visibility presets (which tracks are hidden). Saved with the project.
 var visibility_presets: VisibilityPresets = VisibilityPresets.new()
 
+## Spec 065: what Restore Previous Visibility goes back to. Not saved.
+## {} or {hidden: Array[int], preset_index: int, preset_name: String}
+var previous_visibility: Dictionary = {}
+## Hidden IDs left by the last focus action, or null. See TrackVisibility._remember.
+var focus_visibility: Variant = null
+
 var tempo_map: TempoMap = TempoMap.new():
 	set(map):
 		if tempo_map != null and tempo_map.changed.is_connected(_sync_tempo_map_to_engine):
