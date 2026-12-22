@@ -475,6 +475,7 @@ const GESTURES := [
 	{ "context": "note_hover", "mods": "Ctrl", "input": "drag", "label": "duplicate" },
 	{ "context": "clip_editor", "mods": "", "input": "right_drag", "label": "erase" },
 	{ "context": "clip_editor", "mods": "Alt", "input": "right_click", "label": "hear chord (hold)" },
+	{ "context": "clip_editor", "mods": "Shift", "input": "right_click", "label": "switch to the note's track (track mode)" },
 	# --- Note drag in progress: NoteEditor._on_drag_updated ---
 	# "note_drag" is the Ctrl-length scheme, "note_drag_alt" the Alt length/velocity one
 	# (setting midi_editor/note_drag_modifiers).

@@ -1,0 +1,9 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://clip_editor/note_editor/NoteTrackPickerEntry.gd" id="1_entry"]
+
+[node name="NoteTrackPickerEntry" type="Button"]
+focus_mode = 0
+text = "Track"
+alignment = 0
+script = ExtResource("1_entry")

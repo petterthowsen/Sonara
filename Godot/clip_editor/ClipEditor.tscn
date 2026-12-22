@@ -20,6 +20,7 @@
 [ext_resource type="Texture2D" uid="uid://dwmdytxnxceax" path="res://assets/icons/layers.svg" id="layers_icon"]
 [ext_resource type="Texture2D" path="res://assets/icons/lock-open.svg" id="lock_open_icon"]
 [ext_resource type="Texture2D" uid="uid://ccmf42o4fqto1" path="res://assets/icons/pencil.svg" id="pencil_icon"]
+[ext_resource type="PackedScene" path="res://clip_editor/note_editor/NoteTrackPicker.tscn" id="note_track_picker"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_1nvnf"]
 bg_color = Color(0.09239999, 0.09654, 0.12, 0.5019608)
@@ -324,6 +325,9 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("9_ytm0k")
+
+[node name="NoteTrackPicker" parent="HSplit/MainPanel/VBox/EditorSplit/MidiEditor/HBox/NoteArea" instance=ExtResource("note_track_picker")]
+layout_mode = 1
 
 [node name="AudioPane" type="HBoxContainer" parent="HSplit/MainPanel/VBox/EditorSplit"]
 unique_name_in_owner = true

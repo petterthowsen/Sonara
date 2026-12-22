@@ -19,6 +19,12 @@ All notable user-visible changes to Sonara are listed here. The format follows
 - `set_mixer` can change several channels in one call as one undo step, so a rebalance takes one Ctrl+Z. If any of the changes is invalid, none are made.
 - The assistant (and MCP clients) know about disabled tracks. The project overview, `read_section` and the list tools name them instead of listing them in full (`include_disabled` brings the rows back), hidden tracks are flagged, writing or placing clips on a disabled track warns that they are silent, and `analyze` names the channels that are silent because they are disabled. `set_mixer` can enable or disable tracks, channels and folders.
 - The clip editor's track mode has a lock button next to the Track Mode toggle. While it is on, selecting clips in the arranger no longer changes the tracks the editor shows, and double-clicking a clip there opens the editor on the clip's track with the clicked time in the middle of the view. Leaving track mode turns it off.
+- In the clip editor's track mode, resting the pointer on a note of a track that isn't editable shows the track's name in its color beside the pointer, or every track's where notes overlap.
+- Shift+right-click a note in track mode to switch to its track, as if you had clicked it in the track list. Where the selected track's note covers another track's, this flips between the two; with more tracks at the same spot the list stays open and you click the one you want.
+
+### Changed
+
+- Turning editing off for all tracks in the clip editor's track list keeps the selected track editable.
 
 ### Fixed
 

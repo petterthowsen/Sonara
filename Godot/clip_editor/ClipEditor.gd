@@ -166,6 +166,8 @@ func _ready():
 	clip_strip.copy_requested.connect(_on_strip_copy_requested)
 	clip_strip.paste_requested.connect(_on_strip_paste_requested)
 	midi_editor.note_track_picked.connect(_on_note_track_picked)
+	# Shift+right-click on a note is a click on its track in the list.
+	midi_editor.note_track_picker.track_picked.connect(track_selector.select_track)
 	track_toggles.changed.connect(_on_track_toggles_changed)
 	track_selector.track_selected.connect(_on_track_selector_track_selected)
 	track_selector.track_selected_additive.connect(_on_track_selector_track_selected.bind(true))
@@ -636,10 +638,13 @@ func _visible_tracks() -> Array[Track]:
 	return out
 
 
-## Header toggles: turn every listed track on, or off when they all already are.
+## Header toggles: turn every listed track on, or off when they all already are. Turning editing
+## off leaves the selected track editable, so there is still a track to work on.
 func _on_all_toggle_pressed(kind: int) -> void:
 	var listed := _listed_tracks()
-	track_toggles.set_all(listed, kind, not track_toggles.all_on(listed, kind))
+	var on := not track_toggles.all_on(listed, kind)
+	var keep: Track = midi_editor.focus_track if kind == TrackToggleState.Kind.EDITABLE and not on else null
+	track_toggles.set_all(listed, kind, on, keep)
 
 
 func _refresh_all_toggles() -> void:

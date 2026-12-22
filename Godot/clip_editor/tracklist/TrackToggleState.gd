@@ -87,11 +87,12 @@ func all_on(tracks: Array[Track], kind: int) -> bool:
 	return true
 
 
-## Sets this kind for all of `tracks` at once (the global toggles). Ends any solo of the kind.
-func set_all(tracks: Array[Track], kind: int, on: bool) -> void:
+## Sets this kind for all of `tracks` at once (the global toggles), leaving `except` as it is.
+## Ends any solo of the kind.
+func set_all(tracks: Array[Track], kind: int, on: bool, except: Track = null) -> void:
 	_end_solo(kind)
 	for track in tracks:
-		if _states[kind].has(track):
+		if track != except and _states[kind].has(track):
 			_states[kind][track] = on
 	changed.emit()
 

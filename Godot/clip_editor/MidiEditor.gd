@@ -166,6 +166,9 @@ func _editor_track(editor: NoteEditor) -> Track:
 # overlays help render noteselection boundaries and selection box
 @onready var overlays: MidiEditorOverlays = $HBox/NoteArea/Overlays
 
+## Track mode: names the track of the note under the pointer and switches to it.
+@onready var note_track_picker: NoteTrackPicker = $HBox/NoteArea/NoteTrackPicker
+
 # Playhead position (in clip-local ticks)
 var playhead_ticks: int = -1:
 	set(value):
@@ -387,6 +390,9 @@ var clip: Clip:
 
 func _ready():
 	mouse_exited.connect(func(): _update_note_hover(false))
+	mouse_exited.connect(note_track_picker.clear_hover)
+	note_track_picker.tracks_at = _tracks_at
+	note_track_picker.track_picked.connect(_on_note_track_picker_picked)
 	# Initialize target scroll positions to current values
 	target_scroll_vertical = scroll_vertical
 	target_scroll_horizontal = h_scroll.scroll_horizontal
@@ -521,7 +527,10 @@ func _process(delta: float):
 
 
 	# The context layer draws only what is on screen; tell it what that is.
-	context_layer.view_rect = Rect2(h_scroll.scroll_horizontal, scroll_vertical, h_scroll.size.x, size.y)
+	var on_screen := Rect2(h_scroll.scroll_horizontal, scroll_vertical, h_scroll.size.x, size.y)
+	if context_layer.view_rect != on_screen:
+		context_layer.view_rect = on_screen
+		note_track_picker.clear_hover()  # the notes moved away from under the pointer
 	_sync_reference_band()
 
 	# Update playhead position based on scroll/zoom
@@ -1085,6 +1094,7 @@ func _unhandled_input(event: InputEvent):
 
 func _gui_input(event: InputEvent):
 	if event is InputEventMouseButton:
+		note_track_picker.clear_hover()
 		# Middle mouse button panning
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
 			if event.pressed:
@@ -1190,6 +1200,8 @@ func _gui_input(event: InputEvent):
 
 			accept_event()
 		else:
+			if track_mode and event.button_mask == 0:
+				note_track_picker.hover(event.global_position)
 			# Delegate mouse motion to note editor when not panning
 			_handle_note_editing_mouse_motion(event)
 
@@ -1209,6 +1221,18 @@ func _gui_input(event: InputEvent):
 # ============================================================================
 func _handle_note_editing_mouse_button(mevent: InputEventMouseButton) -> void:
 	"""Delegate mouse button events to note editor."""
+	# Shift+right-click (track mode): switch to the note's track. Also without an active editor:
+	# visible notes can be picked while no track is editable.
+	if track_mode and mevent.button_index == MOUSE_BUTTON_RIGHT and mevent.pressed \
+			and mevent.shift_pressed and not mevent.alt_pressed and not mevent.ctrl_pressed:
+		var current := get_active_note_editor()
+		if current == null or current.interaction_mode == NoteEditor.InteractionMode.NONE:
+			var layer_x := context_layer.make_canvas_position_local(mevent.global_position).x
+			_pick_song_tick = grid_helper.pixels_to_ticks(layer_x) if grid_helper else -1
+			note_track_picker.pick_at(mevent.global_position)
+		accept_event()
+		return
+
 	var active_editor = get_active_note_editor()
 	if not active_editor:
 		return
@@ -1259,6 +1283,20 @@ func _note_hit(global_pos: Vector2) -> Dictionary:
 	return {}
 
 
+## Track mode: every shown track with a note under a global position, editable or not. The focus
+## track comes first (its notes are drawn on top), then the others in list order.
+func _tracks_at(global_pos: Vector2) -> Array[Track]:
+	var out: Array[Track] = []
+	# Notes scrolled out to the left lie under the piano keys.
+	if not track_mode or not h_scroll.get_global_rect().has_point(global_pos):
+		return out
+	var active := get_active_note_editor()
+	if active and active.get_note_at_position(active.make_canvas_position_local(global_pos)):
+		out.append(focus_track)
+	out.append_array(context_layer.tracks_at(context_layer.make_canvas_position_local(global_pos)))
+	return out
+
+
 ## Erase a note of a track that only the context layer draws, as one undo step.
 func _erase_context_note(hit: Dictionary) -> void:
 	var instance: ClipInstance = hit.instance
@@ -1291,6 +1329,13 @@ var _ctrl_press_pos: Vector2 = Vector2.ZERO
 ## -1 / null. ClipEditor uses it to pick the clip to focus when switching modes.
 var last_interaction_song_tick: int = -1
 var last_interaction_track: Track = null
+## Song tick of the last Shift+right-click, for the two above once a track is picked.
+var _pick_song_tick: int = -1
+
+
+func _on_note_track_picker_picked(track: Track) -> void:
+	last_interaction_song_tick = _pick_song_tick
+	last_interaction_track = track
 
 
 ## Note of another editable track under the press while it waits for the release (see
@@ -1856,6 +1901,10 @@ func _update_playhead_position() -> void:
 func _update_note_editor_states() -> void:
 	"""Track mode: give the context layer the tracks it draws and can hit. Clip mode: the note
 	editor is the only thing shown."""
+	if note_track_picker:
+		note_track_picker.close()
+		note_track_picker.focus_track = focus_track
+		note_track_picker.editable_tracks = editable_tracks
 	if not track_mode:
 		for editor in note_editors:
 			if editor:

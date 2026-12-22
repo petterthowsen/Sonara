@@ -38,6 +38,7 @@ func run_tests() -> void:
 	await _test_selection_follows_editability()
 	await _test_header_clip_name()
 	await _test_global_toggles()
+	await _test_note_track_picker()
 	await _test_clip_strip_follows_mode()
 	await _test_focus_editor_follows_instances()
 	await _test_track_lock()
@@ -717,12 +718,97 @@ func _test_global_toggles() -> void:
 	ce.all_visible_toggle.pressed.emit()
 	_assert(midi.focus_track == t[0], "showing everything selects the first editable track")
 	ce.all_editable_toggle.pressed.emit()
-	_assert(not st.is_on(t[0], 1) and midi.focus_track == null, "global pencil again turns them all off")
+	_assert(st.is_editable(t[0]) and midi.focus_track == t[0], "global pencil again keeps the selected track editable")
+	_assert(not st.is_on(t[1], 1) and not st.is_on(t[2], 1), "and turns every other track's editing off")
 
 	# The list scrolls, and the header icons follow the state.
 	_assert(ce.track_selector.scroll is ScrollContainer and ce.track_selector.items.get_parent() == ce.track_selector.scroll,
 		"the items live in a ScrollContainer")
 	_assert(ce.all_visible_toggle.icon == load("res://assets/icons/eye.svg"), "global eye shows eye when all are visible")
+	ce.queue_free()
+	await process_frame
+
+
+## Naming and switching to the track of a note under the pointer (Shift+right-click).
+func _test_note_track_picker() -> void:
+	# The headless window is tiny; the list needs room to be clicked.
+	var old_size := root.size
+	root.size = Vector2i(1400, 900)
+	var setup := await _make_editor_setup(3)
+	var ce: Object = setup.editor
+	ce.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var midi: Object = setup.midi
+	var t: Array = setup.tracks
+	var clip_c: Object = setup.cis[2].clip
+	clip_c.add_midi_note(setup.project.allocate_note_id(), 72, MidiNoteData.from_midi_velocity(100), 0, 480)
+	await _open_track_mode(setup, [0])
+	var st: Object = ce.track_toggles
+	var picker: Object = midi.note_track_picker
+	st.set_on(t[1], 0, true)
+	await process_frame
+
+	# A (selected) and B both have a note at 60; C is hidden.
+	var gp := _context_note_center(midi, t[1], 60)
+	_assert(midi._tracks_at(gp) == [t[0], t[1]], "both visible tracks are found, the selected one first")
+	_assert(picker.hover_tracks(midi._tracks_at(gp), t[0], midi.editable_tracks) == [t[0], t[1]],
+		"hovering lists every track at the spot")
+	_assert(picker.hover_tracks(_typed([t[0]]), t[0], midi.editable_tracks).is_empty(), "nothing on the selected track's notes")
+	_assert(picker.hover_tracks(_typed([t[1]]), t[0], _typed([t[0], t[1]])).is_empty(), "nothing on an editable track's notes")
+
+	# The list goes right of the pointer, or left of it at the view's edge.
+	var view := Vector2(1000, 500)
+	var right: Vector2 = picker.list_position(Vector2(100, 60), Vector2(400, 200), view)
+	_assert(right == Vector2(400 + picker.POINTER_GAP, 170), "right of the pointer: %s" % right)
+	var left: Vector2 = picker.list_position(Vector2(100, 60), Vector2(950, 490), view)
+	_assert(left == Vector2(950 - picker.POINTER_GAP - 100, 440), "left of it at the edge, inside the view: %s" % left)
+
+	picker.hover(gp)
+	_assert(not picker.is_list_visible(), "the list waits for the pointer to rest")
+	picker._refresh_hover()
+	_assert(picker.is_list_visible() and not picker.is_picking(), "then it shows, not taking clicks")
+
+	# Two tracks overlap: every pick flips to the other one, like a click in the list.
+	var press := _mouse_button(gp, MOUSE_BUTTON_RIGHT, true)
+	press.shift_pressed = true
+	var notes_before: int = setup.cis[0].clip.midi_notes.size() + setup.cis[1].clip.midi_notes.size()
+	midi._handle_note_editing_mouse_button(press)
+	_assert(midi.focus_track == t[1] and ce.track_selector.selected_track == t[1], "Shift+right-click switches to B")
+	_assert(st.is_editable(t[1]) and not st.is_on(t[0], 1), "B is the only editable track")
+	_assert(not picker.is_list_visible(), "switching hides the list")
+	midi._handle_note_editing_mouse_button(press)
+	_assert(midi.focus_track == t[0], "again switches back to A")
+	_assert(setup.cis[0].clip.midi_notes.size() + setup.cis[1].clip.midi_notes.size() == notes_before, "nothing was erased")
+
+	# Three tracks overlap: the menu offers the two others.
+	st.set_on(t[2], 0, true)
+	midi._handle_note_editing_mouse_button(press)
+	_assert(midi.focus_track == t[0] and picker.is_picking(), "several candidates open the list for a click")
+	_assert(picker._entries.get_children().map(func(e): return e.text) == ["A", "B", "C"], "it lists every track at the spot")
+	picker.clear_hover()
+	_assert(picker.is_picking(), "it stays open when the pointer moves onto it")
+	# Real input events, so the list has to be on top of the notes to get them.
+	await process_frame
+	var away := Vector2(1, 1)
+	root.push_input(_mouse_button(away, MOUSE_BUTTON_LEFT, true), true)
+	root.push_input(_mouse_button(away, MOUSE_BUTTON_LEFT, false), true)
+	_assert(not picker.is_list_visible() and midi.focus_track == t[0], "a click elsewhere only closes it")
+	# The view may still have been scrolling into place: find the note again.
+	press.global_position = _context_note_center(midi, t[1], 60)
+	midi._handle_note_editing_mouse_button(press)
+	_assert(picker.is_picking(), "it opens again")
+	await process_frame
+	var on_c: Vector2 = picker._entries.get_child(2).get_global_rect().get_center()
+	root.push_input(_mouse_button(on_c, MOUSE_BUTTON_LEFT, true), true)
+	root.push_input(_mouse_button(on_c, MOUSE_BUTTON_LEFT, false), true)
+	_assert(midi.focus_track == t[2] and not picker.is_list_visible(), "clicking an entry switches to it")
+
+	# With no editable track there is no note editor, but visible notes can still be picked.
+	st.set_on(t[2], 1, false)
+	_assert(midi.focus_track == null, "nothing is editable")
+	press.global_position = _context_note_center(midi, t[2], 72)
+	midi._handle_note_editing_mouse_button(press)
+	_assert(midi.focus_track == t[2], "a note is picked without an active editor")
+	root.size = old_size
 	ce.queue_free()
 	await process_frame
 

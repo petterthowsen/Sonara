@@ -509,6 +509,22 @@ func note_at(local_pos: Vector2) -> Dictionary:
 	return {}
 
 
+## Every drawn track with a note under `local_pos`, editable or not, in list order. Leaves out
+## the excluded track, like the drawing does.
+func tracks_at(local_pos: Vector2) -> Array[Track]:
+	var out: Array[Track] = []
+	if grid_helper == null or local_pos.y < 0.0 or local_pos.y >= layout.total_height():
+		return out
+	var pitch := layout.y_to_pitch(local_pos.y)
+	if pitch < 0:
+		return out
+	var tick := grid_helper.pixels_to_ticks(local_pos.x)
+	for t in _tracks:
+		if t != excluded_track and not _note_at_on_track(t, local_pos, tick, pitch).is_empty():
+			out.append(t)
+	return out
+
+
 func _note_at_on_track(t: Track, local_pos: Vector2, tick: int, pitch: int) -> Dictionary:
 	var found := {}
 	for ci in t.clip_instances:
