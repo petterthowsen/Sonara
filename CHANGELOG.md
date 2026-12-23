@@ -6,6 +6,20 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Drop audio files on the empty area below the arranger's tracks to get a new audio track named after the file. While dragging from the browser, a preview shows the new track and the clip.
+- Audio files can be dropped on the arranger from the system's file manager. Dropping several asks whether each gets its own track or all go on one, back to back.
+
+### Changed
+
+- Dropping several browser files on the arranger creates a track per file. Hold Shift to place them back to back on one track, in file name order.
+- The export dialog lists stems in track order, with buses at the bottom.
+
+### Fixed
+
+- Everything could play at double speed with crackling after the engine restarted a stalled audio output: the old output could wake up again and play alongside the new one.
+
 ## [0.5.0-beta.1] - 2026-12-22
 
 ### Added

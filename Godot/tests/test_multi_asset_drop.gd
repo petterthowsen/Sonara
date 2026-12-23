@@ -1,6 +1,7 @@
 # test_multi_asset_drop.gd
-# Dropping several Browser assets (an Array of Asset) on a timeline track lays the clips out back
-# to back from the drop tick, in payload order, as one undo step. Unknown file lengths start at
+# Shift-dropping several Browser assets (an Array of Asset) on a timeline track lays the clips out
+# back to back from the drop tick, in file name order, as one undo step (without Shift each gets its
+# own track: test_timeline_file_drop.gd). Unknown file lengths start at
 # the 4-beat placeholder and the group re-packs as each decode reports its length. A group needs
 # free space for its layout; once placed, a re-pack that would overlap another clip, or a group
 # the user edited, is left as it is.
@@ -86,13 +87,24 @@ func _assets(files: Array) -> Array:
 ## Drop `payload` at tick 0 the way the Browser hands it over; returns the new instances in order.
 func _drop(ctx: Dictionary, payload: Variant) -> Array:
 	var before: Array = ctx.track.clip_instances.duplicate()
+	_hold_shift(payload is Array)
 	ctx.row._drop_data(Vector2(0.0, 10.0), payload)
+	_hold_shift(false)
 	var added: Array = []
 	for inst in ctx.track.clip_instances:
 		if not before.has(inst):
 			added.append(inst)
 	added.sort_custom(func(a, b): return a.start_ticks < b.start_ticks)
 	return added
+
+
+func _hold_shift(pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_SHIFT
+	event.physical_keycode = KEY_SHIFT
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
 
 
 ## Pretend the engine decoded `inst`'s file: `beats` long at 120 bpm.
@@ -119,12 +131,12 @@ func _test_payload_filter() -> void:
 func _test_unknown_lengths_repack() -> void:
 	var ctx := await _rig()
 	var p: Object = ctx.project
-	var insts := _drop(ctx, _assets(["a.wav", "b.wav", "c.wav"]))
+	var insts := _drop(ctx, _assets(["c.wav", "a.wav", "b.wav"]))
 	_assert(insts.size() == 3, "three clips created (%d)" % insts.size())
 	_assert(_layout(insts) == [[0, 4 * BEAT], [4 * BEAT, 4 * BEAT], [8 * BEAT, 4 * BEAT]],
 		"placeholders back to back: %s" % [_layout(insts)])
 	_assert(insts.map(func(i): return i.clip.audio_file_path) == ["/tmp/a.wav", "/tmp/b.wav", "/tmp/c.wav"],
-		"payload order kept")
+		"file name order")
 	_decode(p, insts[1], 6.0)
 	_assert(_layout(insts) == [[0, 4 * BEAT], [4 * BEAT, 6 * BEAT], [10 * BEAT, 4 * BEAT]],
 		"second clip grows, third moves after it: %s" % [_layout(insts)])
@@ -171,12 +183,15 @@ func _test_refused_without_space() -> void:
 	var p: Object = ctx.project
 	ctx.track.create_clip_instance(p.create_clip("Existing", 0), 6 * BEAT, 4 * BEAT)
 	var pair := _assets(["a.wav", "b.wav"])
+	_hold_shift(true)
 	_assert(not ctx.row._can_drop_data(Vector2(0.0, 10.0), pair), "two placeholders (8 beats) don't fit a 6-beat gap")
 	_assert(_drop(ctx, pair).is_empty(), "the refused group drop creates nothing")
 	_assert(ctx.editor.history.undo_count() == 0, "and records no history")
 	_known_durations()["/tmp/a.wav"] = 1.0
 	_known_durations()["/tmp/b.wav"] = 1.5
+	_hold_shift(true)
 	_assert(ctx.row._can_drop_data(Vector2(0.0, 10.0), pair), "known lengths (5 beats) fit the gap")
+	_hold_shift(false)
 	_assert(ctx.row._can_drop_data(Vector2(0.0, 10.0), _asset("c.wav")), "a single asset drops as before")
 	var group_track: Object = p.create_group_track("G").track if p.has_method("create_group_track") else null
 	if group_track:

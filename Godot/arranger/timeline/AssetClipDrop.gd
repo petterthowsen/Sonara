@@ -1,7 +1,7 @@
 # AssetClipDrop.gd
-# Browser assets dropped on a timeline track become clips. One asset is placed at the drop tick
-# as before. Several assets (the Browser's multi-select drag, an Array of Asset) are laid out back
-# to back from the drop tick in Browser order, each at its file's length, as one undo step.
+# Audio and MIDI files dropped on one timeline track become clips (TimelineDropTarget picks the
+# track). One asset is placed at the drop tick. Several assets (an Array of Asset) are laid out
+# back to back from the drop tick in the given order, each at its file's length, as one undo step.
 #
 # A length that is not known yet (the file was never decoded) starts at the 4-beat placeholder;
 # the Project re-packs the dropped group when the engine reports it (`Project.track_drop_sequence`).
@@ -14,15 +14,37 @@ class_name AssetClipDrop extends RefCounted
 static func assets_of(data: Variant) -> Array[Asset]:
 	var assets: Array[Asset] = []
 	if data is Asset:
-		assets.append(data)
-		return assets
-	if not data is Array or (data as Array).is_empty():
+		data = [data]
+	if not data is Array:
 		return assets
 	for item in data:
 		if not item is Asset or not ((item as Asset).is_audio() or (item as Asset).is_midi()):
 			return [] as Array[Asset]
 		assets.append(item)
 	return assets
+
+
+## Assets for the audio files among `paths` (a drop from the file manager), others left out.
+static func from_files(paths: PackedStringArray) -> Array[Asset]:
+	var assets: Array[Asset] = []
+	for path in paths:
+		if path.get_extension().to_lower() not in FileSystemAssetProvider.AUDIO_EXTENSIONS:
+			continue
+		var asset := Asset.new()
+		asset.type = Asset.TYPE.Audio
+		asset.path = path
+		asset.name = path.get_file()
+		assets.append(asset)
+	return assets
+
+
+## `assets` by file name, the way file managers sort: ignoring case, numbers by value.
+static func in_name_order(assets: Array[Asset]) -> Array[Asset]:
+	var sorted := assets.duplicate()
+	sorted.sort_custom(func(a: Asset, b: Asset) -> bool:
+		var by_name := a.path.get_file().filenocasecmp_to(b.path.get_file())
+		return by_name < 0 if by_name != 0 else a.path < b.path)
+	return sorted
 
 
 ## True when `track` takes `assets` as clips: it holds clips, and audio only where audio may go.
@@ -97,12 +119,18 @@ static func can_drop(project: Project, track: Track, assets: Array[Asset], drop_
 ## Create the clips of the drop as one history step ("Create Clip", or "Drop Clips" for a group).
 ## Returns the new instances in order; [] when the drop is refused.
 static func commit(project: Project, track: Track, assets: Array[Asset], drop_tick: int) -> Array[ClipInstance]:
-	var created: Array[ClipInstance] = []
 	if project == null or not accepts(track, assets):
-		return created
+		return []
 	var layout := plan(project, assets, drop_tick)
 	if not fits(track, layout):
-		return created
+		return []
+	var cmds := create_commands(project, track, layout)
+	HistoryUtil.execute_many("Drop Clips", cmds)
+	return follow_lengths(project, cmds, layout)
+
+
+## The commands (not run yet) that create the clips of `layout` (from plan()) on `track`.
+static func create_commands(project: Project, track: Track, layout: Array[Dictionary]) -> Array[Command]:
 	var cmds: Array[Command] = []
 	for entry in layout:
 		var asset: Asset = entry.asset
@@ -111,13 +139,19 @@ static func commit(project: Project, track: Track, assets: Array[Asset], drop_ti
 			clip.content_length_ticks = entry.length
 		# create_clip_from_asset already adds to the pool; only the instance is undoable here
 		cmds.append(ClipInstanceCreateCommand.new(track, clip, entry.start, entry.length, project, false))
-	HistoryUtil.execute_many("Drop Clips", cmds)
+	return cmds
+
+
+## Once `cmds` (from create_commands()) ran: let their clips follow the files' lengths as the engine
+## reports them. Returns the new instances in order.
+static func follow_lengths(project: Project, cmds: Array[Command], layout: Array[Dictionary]) -> Array[ClipInstance]:
+	var created: Array[ClipInstance] = []
 	for cmd: ClipInstanceCreateCommand in cmds:
 		if cmd.instance:
 			created.append(cmd.instance)
 	if cmds.size() > 1:
 		# The decode callbacks re-pack the group at the files' lengths (and fix the redo data)
-		project.track_drop_sequence(drop_tick, cmds)
+		project.track_drop_sequence(layout[0].start, cmds)
 	else:
 		var cmd: ClipInstanceCreateCommand = cmds[0]
 		if cmd.clip.type == Clip.ClipType.AUDIO and not layout[0].known:

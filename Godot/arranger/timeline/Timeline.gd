@@ -168,6 +168,7 @@ var _stale_lane_rows: Dictionary = {}
 func _process(_delta: float) -> void:
 	_update_clip_windows()
 	_update_lane_rows()
+	_update_drop_preview()
 
 
 ## Redraw the on-screen automation lane rows once after a scroll or zoom. Rows off screen only
@@ -1305,6 +1306,69 @@ func _find_track_index_at_global_position(mouse_pos_global: Vector2) -> int:
 		if y >= track_top and y <= track_bottom:
 			return i
 	return -1
+
+
+# ============================================================================
+# FILE DROPS (Browser assets; the Arranger adds drops from the file manager)
+# ============================================================================
+
+## The track header column, where a drop preview names the new tracks (set by the Arranger).
+var header_column: Control = null
+
+var _drop_preview: TimelineDropPreview = null
+var _drop_line: DropIndicator = null
+
+
+## The area below the last track; TimelineTracks forward their own drops.
+func _can_drop_data(at_position: Vector2, data: Variant) -> bool:
+	return can_drop_files(data, get_global_transform() * at_position)
+
+
+func _drop_data(at_position: Vector2, data: Variant) -> void:
+	drop_files(data, get_global_transform() * at_position, TimelineDropTarget.sequential_held())
+
+
+## Whether dropping `data` at global `mouse` would create clips.
+func can_drop_files(data: Variant, mouse: Vector2) -> bool:
+	return TimelineDropTarget.resolve(self, data, mouse, TimelineDropTarget.sequential_held()).is_valid()
+
+
+## Drop `data` (an Asset or an Array of them) at global `mouse`. Returns the new clip instances.
+func drop_files(data: Variant, mouse: Vector2, sequential: bool) -> Array[ClipInstance]:
+	var target := TimelineDropTarget.resolve(self, data, mouse, sequential)
+	_hide_drop_preview()
+	var created := target.commit()
+	logger.info("File drop: %d clip(s) created" % created.size())
+	return created
+
+
+## Follow the drag in progress. Runs every frame, so pressing Shift shows its effect at once.
+func _update_drop_preview() -> void:
+	var data: Variant = DragDrop.current_drag(self)
+	if data == null or AssetClipDrop.assets_of(data).is_empty():
+		_hide_drop_preview()
+		return
+	var target := TimelineDropTarget.resolve(
+			self, data, get_global_mouse_position(), TimelineDropTarget.sequential_held())
+	if not target.is_valid():
+		_hide_drop_preview()
+		return
+	if target.insert_line.has_area():
+		_drop_line = DropIndicator.place(self, _drop_line, target.insert_line, false)
+	else:
+		DropIndicator.hide_indicator(_drop_line)
+	if _drop_preview == null:
+		_drop_preview = TimelineDropPreview.new()
+		add_child(_drop_preview, false, Node.INTERNAL_MODE_BACK)
+	var headers := DragDrop.visible_rect(header_column)
+	var area := DragDrop.visible_rect(self)
+	_drop_preview.show_target(target, area.merge(headers) if headers.has_area() else area, headers)
+
+
+func _hide_drop_preview() -> void:
+	DropIndicator.hide_indicator(_drop_line)
+	if _drop_preview:
+		_drop_preview.clear()
 
 
 # ============================================================================

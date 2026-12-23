@@ -158,22 +158,23 @@ func _test_paste_placement() -> void:
 
 
 func _test_audio_drop_refused() -> void:
-	var lane: Object = _timeline_track_script.new()
+	var asset_drop: GDScript = load("res://arranger/timeline/AssetClipDrop.gd")
+	var project: Object = _project_script.new()
 	var group: Object = _track_script.new(7)
 	group.type = _track_script.TrackType.GROUP
-	lane.track = group
 	var audio_asset: Object = _asset_script.new()
 	audio_asset.type = _asset_script.TYPE.Audio
 	var midi_asset: Object = _asset_script.new()
 	midi_asset.type = _asset_script.TYPE.Midi
-	_assert(not lane._can_drop_data(Vector2.ZERO, audio_asset), "an audio asset can't be dropped on a group (no instance)")
-	_assert(lane._can_drop_data(Vector2.ZERO, midi_asset), "a MIDI asset can be dropped on a group")
+	var audio: Array = asset_drop.assets_of(audio_asset)
+	var midi: Array = asset_drop.assets_of(midi_asset)
+	_assert(audio.size() == 1 and midi.size() == 1, "both assets are droppable files")
+	_assert(not asset_drop.can_drop(project, group, audio, 0), "an audio asset can't be dropped on a group (no instance)")
+	_assert(asset_drop.can_drop(project, group, midi, 0), "a MIDI asset can be dropped on a group")
 	_assert(group.clip_instances.is_empty(), "a refused audio drop leaves no instance")
 	var folder: Object = _track_script.new(8)
 	folder.type = _track_script.TrackType.FOLDER
-	lane.track = folder
-	_assert(not lane._can_drop_data(Vector2.ZERO, midi_asset), "a folder still refuses drops")
-	lane.free()
+	_assert(not asset_drop.can_drop(project, folder, midi, 0), "a folder still refuses drops")
 
 
 func _test_save_load_round_trip() -> void:

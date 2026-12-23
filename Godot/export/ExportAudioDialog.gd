@@ -282,9 +282,8 @@ func _populate_stems() -> void:
 	var root := _stem_tree.create_item()
 	if project == null:
 		return
-	for channel in project.channels:
-		if channel.id == 1:
-			continue # the master is the main mix
+	# In track order, buses last. The master isn't listed: it is the main mix.
+	for channel in project.get_channels_in_track_order():
 		var item := _stem_tree.create_item(root)
 		item.set_cell_mode(0, TreeItem.CELL_MODE_CHECK)
 		item.set_editable(0, true)

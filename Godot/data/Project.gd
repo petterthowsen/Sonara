@@ -1017,6 +1017,34 @@ func _new_channel(channel_name: String, channel_type: Channel.ChannelType) -> Ch
 	return channel
 
 
+## Every channel except the master, tracks first and buses last, like the mixer's two panes. Tracks
+## come in arranger order, each followed by the nested channels without a track of their own
+## (`Channel.order` can't sort them: a new channel keeps 0 until something is reordered).
+func get_channels_in_track_order() -> Array[Channel]:
+	var result: Array[Channel] = []
+	for track in get_visual_track_list():
+		_add_non_bus_channel(get_track_mixer_channel(track), result)
+	var by_order := channels.duplicate()
+	by_order.sort_custom(func(a: Channel, b: Channel) -> bool:
+		return a.order < b.order if a.order != b.order else a.id < b.id)
+	for channel in by_order:
+		_add_non_bus_channel(channel, result)
+	for channel in by_order:
+		if channel.is_bus and not channel.is_master:
+			result.append(channel)
+	return result
+
+
+func _add_non_bus_channel(channel: Channel, result: Array[Channel]) -> void:
+	if channel == null or channel.is_master or channel.is_bus or result.has(channel):
+		return
+	result.append(channel)
+	for child_id in channel.child_channel_ids:
+		var child := get_channel_by_id(child_id)
+		if child and get_channel_paired_track(child) == null:
+			_add_non_bus_channel(child, result)
+
+
 func get_master_channel() -> Channel:
 	"""Get the master channel (always ID 1, index 0)."""
 	return channels[0] if not channels.is_empty() else null

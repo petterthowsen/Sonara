@@ -296,44 +296,16 @@ func _on_double_click(pos: Vector2) -> void:
 # DROP SUPPORT (Asset drops from Browser)
 # ============================================================================
 func _can_drop_data(at_position: Vector2, data: Variant) -> bool:
-	"""Accept Asset drops (one asset or the Browser's multi-select array) on tracks that hold clips.
-	A group of assets needs room for all of them back to back (see AssetClipDrop)."""
-	var assets := AssetClipDrop.assets_of(data)
-	# A group plays MIDI into its own chain; audio files are refused there (spec 049).
-	if not AssetClipDrop.accepts(track, assets):
-		return false
-	if assets.size() == 1:
-		return true
-	var project: Project = Sonara.editor.project if Sonara and Sonara.editor else null
-	return timeline != null and AssetClipDrop.can_drop(project, track, assets, _drop_tick_at(at_position))
+	"""Accept audio/MIDI Asset drops (one asset or the Browser's multi-select array)."""
+	return timeline != null and timeline.can_drop_files(data, get_global_transform() * at_position)
 
 
 func _drop_data(at_position: Vector2, data: Variant) -> void:
-	"""Create clips from the dropped Asset(s), back to back from the drop point."""
-	var assets := AssetClipDrop.assets_of(data)
-	if assets.is_empty():
-		return
-
-	if not track or not Sonara or not Sonara.editor or not Sonara.editor.project:
-		logger.error("Drop failed: missing dependencies")
-		return
-	if not timeline:
+	"""Create clips from the dropped Asset(s); see TimelineDropTarget for where they go."""
+	if timeline == null:
 		logger.error("Drop failed: no timeline reference")
 		return
-
-	var created := AssetClipDrop.commit(Sonara.editor.project, track, assets, _drop_tick_at(at_position))
-	if created.is_empty():
-		logger.warn("Drop skipped - no adequate space for %d clips" % assets.size())
-		return
-	logger.info("Created %d clip(s) from: %s" % [created.size(), ", ".join(assets.map(func(a: Asset) -> String: return a.get_display_name()))])
-
-
-## Timeline tick of a drop at local `at_position`, snapped to the grid.
-func _drop_tick_at(at_position: Vector2) -> int:
-	var drop_ticks := int(timeline.pixels_to_ticks(at_position.x))
-	if timeline.grid_helper:
-		drop_ticks = timeline.grid_helper.snap_ticks(drop_ticks)
-	return drop_ticks
+	timeline.drop_files(data, get_global_transform() * at_position, TimelineDropTarget.sequential_held())
 
 
 # ============================================================================

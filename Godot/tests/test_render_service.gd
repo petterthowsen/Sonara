@@ -34,6 +34,7 @@ func run_tests() -> void:
 	_test_failed_and_cancel()
 	_test_ignores_other_jobs()
 	await _test_dialog_options()
+	await _test_stem_order()
 	await _test_dialog_cancel()
 	_test_start_message_options()
 	_test_batch_runs_in_order()
@@ -176,6 +177,27 @@ func _test_dialog_options() -> void:
 	dialog._range_option.select(EAD.RangeMode.PROJECT)
 	_assert(dialog.selected_range().start == 0, "project range starts at 0")
 	_assert(EAD.project_end_ticks(load("res://data/Project.gd").new()) == 0, "empty project has no end")
+	service.queue_free()
+	dialog.queue_free()
+
+
+## The stem list is in track order, grouped tracks after their group and buses last, however the channels were created or named.
+func _test_stem_order() -> void:
+	var project = load("res://data/Project.gd").new()
+	project.create_bus_channel("A Reverb")
+	var strings = project.create_instrument_track("Strings")
+	var group = project.create_group_track("Drums")
+	var bass = project.create_instrument_track("Bass")
+	var kick = project.create_instrument_track("Kick")
+	project.place_track(kick.track, group.track.id, null)
+	project.place_track(bass.track, -1, strings.track)
+	var dialog = load("res://export/ExportAudioDialog.tscn").instantiate()
+	root.add_child(dialog)
+	await process_frame
+	var service = _make()[0]
+	dialog.open_for(project, service, {})
+	var names: Array = dialog._stem_tree.get_root().get_children().map(func(item): return item.get_text(0))
+	_assert(names == ["Strings", "Bass", "Drums", "Kick", "A Reverb"], "stems in track order: %s" % [names])
 	service.queue_free()
 	dialog.queue_free()
 

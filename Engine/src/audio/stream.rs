@@ -2,7 +2,7 @@
 //! PipeWire or ALSA), config selection, and the stream thread that owns the CPAL stream and its
 //! watchdog.
 //!
-//! `Stream` is `!Send`, so one thread owns it and takes requests over a channel. The command
+//! One thread owns the stream and takes requests over a channel. The command
 //! thread reconfigures in steps (`stop`, `resolve`, prepare devices, `start`) so devices can be
 //! prepared for the new rate while no callback runs.
 
@@ -210,6 +210,36 @@ pub struct CallbackCounters {
     pub realtime_denied: AtomicBool,
     /// The running stream is a native PipeWire node (xruns come from the driver itself).
     pub native_pipewire: AtomicBool,
+    /// Which stream's callbacks may run the engine.
+    pub gate: StreamGate,
+}
+
+/// Lets only one stream drive the engine. A stalled stream the watchdog replaced can wake up
+/// again before it is closed (or never close at all); two streams rendering the one engine state
+/// play everything at double speed, each getting every other block.
+#[derive(Default)]
+pub struct StreamGate {
+    /// Ids handed out so far; the first stream is 1.
+    issued: AtomicU64,
+    /// The stream that may render, 0 for none.
+    current: AtomicU64,
+}
+
+impl StreamGate {
+    /// An id for a stream being opened. It doesn't render until `activate`.
+    fn issue(&self) -> u64 {
+        self.issued.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Let stream `id` render, and no other. Returns the one that could before.
+    fn activate(&self, id: u64) -> u64 {
+        self.current.swap(id, Ordering::AcqRel)
+    }
+
+    /// Whether stream `id` may render. Called at the start of every callback.
+    fn is_current(&self, id: u64) -> bool {
+        self.current.load(Ordering::Acquire) == id
+    }
 }
 
 /// What every stream callback needs, cloned into each stream the thread opens.
@@ -354,7 +384,8 @@ fn run_stream_thread(
             Ok(StreamMsg::Stop(reply)) => {
                 if let Some(running) = active.take() {
                     // Drop a healthy stream properly so the device is released for reopening.
-                    // (The watchdog leaks stalled ones instead: their drop can hang.)
+                    // (The watchdog retires stalled ones on their own thread: their drop can hang.)
+                    ctx.counters.gate.activate(0);
                     let _ = running.stream.pause();
                     drop(running.stream);
                     info!("Audio stream stopped ({})", running.info.device);
@@ -386,10 +417,11 @@ fn start(ctx: &CallbackContext, resolved: Resolved) -> Result<ActiveStream, Stri
     counters.callback_tid.store(0, Ordering::Relaxed);
     counters.realtime_denied.store(false, Ordering::Relaxed);
     counters.output_latency_us.store(0, Ordering::Relaxed);
-    let stream = open_output_stream(&device, &mut config, ctx).map_err(|e| e.to_string())?;
+    let (stream, id) = open_output_stream(&device, &mut config, ctx).map_err(|e| e.to_string())?;
     if config.buffer_size == BufferSize::Default {
         info.period_frames = 0;
     }
+    counters.gate.activate(id);
     stream.play().map_err(|e| e.to_string())?;
     let ring = match (info.driver, config.buffer_size) {
         (Driver::Alsa, BufferSize::Fixed(_)) => format!(", ALSA buffer {} periods", ALSA_PERIODS),
@@ -418,8 +450,8 @@ fn start(ctx: &CallbackContext, resolved: Resolved) -> Result<ActiveStream, Stri
     })
 }
 
-/// Restart the stream if callbacks stopped. A stalled ALSA/`poll` can hang `Stream` drop, so the
-/// dead stream is leaked with `mem::forget` rather than dropped.
+/// Restart the stream if callbacks stopped. The stalled stream may wake up again later, so the
+/// gate shuts it out before the new one plays, and `retire` closes it.
 fn watchdog(ctx: &CallbackContext, running: &mut ActiveStream) {
     let count = ctx.counters.callbacks.load(Ordering::Relaxed);
     if count != running.last_count {
@@ -441,20 +473,44 @@ fn watchdog(ctx: &CallbackContext, running: &mut ActiveStream) {
 
     let mut config = running.config;
     match open_output_stream(&running.device, &mut config, ctx) {
-        Ok(new_stream) => match new_stream.play() {
-            Ok(()) => {
-                let old = std::mem::replace(&mut running.stream, new_stream);
-                std::mem::forget(old);
-                info!("Audio stream restarted");
-                running.last_count = ctx.counters.callbacks.load(Ordering::Relaxed);
-                running.stalled_since = None;
+        Ok((new_stream, id)) => {
+            let previous = ctx.counters.gate.activate(id);
+            match new_stream.play() {
+                Ok(()) => {
+                    // The next callback is the new stream's; the monitor checks its thread.
+                    ctx.counters.callback_tid.store(0, Ordering::Relaxed);
+                    retire(std::mem::replace(&mut running.stream, new_stream));
+                    info!("Audio stream restarted");
+                    running.last_count = ctx.counters.callbacks.load(Ordering::Relaxed);
+                    running.stalled_since = None;
+                }
+                Err(e) => {
+                    ctx.counters.gate.activate(previous);
+                    warn!("Failed to play restarted audio stream: {}", e);
+                }
             }
-            Err(e) => warn!("Failed to play restarted audio stream: {}", e),
-        },
+        }
         Err(e) => warn!("Failed to restart audio stream: {}", e),
     }
     running.next_restart = Instant::now() + running.backoff;
     running.backoff = (running.backoff * 2).min(Duration::from_secs(10));
+}
+
+/// Close a stalled stream on a thread of its own: a stalled ALSA `poll` can hang the drop, which
+/// then only costs that thread.
+fn retire(stream: Stream) {
+    let spawned = thread::Builder::new()
+        .name("audio-retire".to_string())
+        .spawn(move || {
+            drop(stream);
+            info!("Stalled audio stream closed");
+        });
+    if let Err(e) = spawned {
+        warn!(
+            "Can't start a thread to close the stalled audio stream: {}",
+            e
+        );
+    }
 }
 
 /// The cpal host for `driver`.
@@ -715,12 +771,13 @@ fn fill_device_info(
 }
 
 /// Open a CPAL output stream, falling back from a fixed buffer to the device default. `config`
-/// is updated to what was opened.
+/// is updated to what was opened. The stream outputs silence until its id, returned with it, is
+/// activated in the `StreamGate`.
 fn open_output_stream(
     device: &Device,
     config: &mut StreamConfig,
     ctx: &CallbackContext,
-) -> Result<Stream> {
+) -> Result<(Stream, u64)> {
     match build_stream(device, config, ctx.clone()) {
         Ok(stream) => Ok(stream),
         Err(e) if matches!(config.buffer_size, BufferSize::Fixed(_)) => {
@@ -786,7 +843,12 @@ impl LoadWindow {
 /// Build the audio output stream. Every callback updates `counters` and, every
 /// `STATS_INTERVAL`, sends `EngineStatus::EngineStats` (also after a lock miss, so the UI can
 /// tell a busy engine from a stalled one).
-fn build_stream(device: &Device, config: &StreamConfig, ctx: CallbackContext) -> Result<Stream> {
+fn build_stream(
+    device: &Device,
+    config: &StreamConfig,
+    ctx: CallbackContext,
+) -> Result<(Stream, u64)> {
+    let id = ctx.counters.gate.issue();
     let native_pipewire = ctx.counters.native_pipewire.load(Ordering::Relaxed);
     let CallbackContext {
         status_tx,
@@ -820,6 +882,12 @@ fn build_stream(device: &Device, config: &StreamConfig, ctx: CallbackContext) ->
     let stream = device.build_output_stream(
         *config,
         move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
+            // A replaced stream that woke up again: it must not advance the engine or hide a
+            // stall of the current one from the watchdog.
+            if !counters.gate.is_current(id) {
+                data.fill(0.0);
+                return;
+            }
             crate::audio::dsp::denormal::flush_denormals_to_zero();
             let processing_start = Instant::now();
             counters.callbacks.fetch_add(1, Ordering::Relaxed);
@@ -914,7 +982,7 @@ fn build_stream(device: &Device, config: &StreamConfig, ctx: CallbackContext) ->
         None,
     )?;
 
-    Ok(stream)
+    Ok((stream, id))
 }
 
 /// What one live callback block did.
@@ -1069,6 +1137,26 @@ fn lock_state_for_callback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_current_stream_drives_the_engine() {
+        let gate = StreamGate::default();
+        let first = gate.issue();
+        assert!(!gate.is_current(first), "silent until activated");
+        assert_eq!(gate.activate(first), 0);
+        assert!(gate.is_current(first));
+
+        // The watchdog replaces the stalled first stream, which may still wake up.
+        let second = gate.issue();
+        assert!(gate.is_current(first), "opening one changes nothing yet");
+        assert_eq!(gate.activate(second), first);
+        assert!(gate.is_current(second));
+        assert!(!gate.is_current(first), "the replaced stream stays silent");
+
+        // Stopped: nobody renders.
+        gate.activate(0);
+        assert!(!gate.is_current(first) && !gate.is_current(second));
+    }
 
     #[test]
     fn live_output_is_silent_while_rendering() {

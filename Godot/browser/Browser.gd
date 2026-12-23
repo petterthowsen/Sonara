@@ -1360,8 +1360,8 @@ func _get_drag_data_tree(at_position: Vector2, tree: Tree) -> Variant:
 
 	for asset in assets:
 		asset_requested_drag.emit(asset)
-	if assets.size() > 1 and preview:
-		# A group drop on the timeline lays the clips out at their lengths: fetch them now
+	if preview:
+		# The timeline previews and lays out dropped clips at their lengths: fetch them now
 		# (a bounded number, since a cancelled drag wastes the work).
 		for asset in assets.slice(0, MAX_DRAG_PREFETCH):
 			if asset.is_audio():

@@ -33,19 +33,29 @@ Implementations (payload, resolver, owner, test):
     new track (`DeviceDropUtil.create_channel_for` with a parent/after-sibling) at the position a
     track drag would use (`TrackDropTarget.resolve_new_track`). A device dropped on its own track is
     a no-op.
-- Browser assets on arranger timeline rows (one `Asset`, or the Browser's multi-select `Array` of
-  Asset): `arranger/timeline/TimelineTrack.gd` (`_can_drop_data` / `_drop_data`),
-  `arranger/timeline/AssetClipDrop.gd` (payload filter, layout, space check, commit),
-  `tests/test_multi_asset_drop.gd`, `tests/test_audio_drop_length.gd`. There is no drop indicator yet.
+- Audio/MIDI files on the arranger timeline (one `Asset`, or the Browser's multi-select `Array` of
+  Asset): `arranger/timeline/TimelineDropTarget.gd` (resolver and commit),
+  `arranger/timeline/TimelineDropPreview.gd` (ghost rows and clips), `arranger/timeline/Timeline.gd`
+  (`can_drop_files` / `drop_files`; `TimelineTrack` forwards to it),
+  `arranger/timeline/AssetClipDrop.gd` (payload filter, layout, space check, clip commands),
+  `tests/test_timeline_file_drop.gd`, `tests/test_multi_asset_drop.gd`,
+  `tests/test_audio_drop_length.gd`.
   - The payload must be all audio/MIDI files; arrays holding devices or presets are refused here
-    (the tracklist takes those). Group tracks refuse audio.
-  - One asset lands at the snapped drop tick, wherever that is (no overlap check, unchanged).
-  - Several assets are laid out back to back from the snapped drop tick in Browser order, each at
-    its file's length when it is known (a pool clip of the same file, or
-    `PreviewPlayer.known_duration_s`: the Browser prefetches the lengths with `prefetch_info` when
-    a multi-asset drag starts), else at the 4-beat placeholder. The drop is refused when that
-    layout would overlap a clip on the track, like Paste and Duplicate. All clips are one
-    "Drop Clips" history step.
+    (the tracklist takes those). Group tracks refuse audio. Several files are taken in file name
+    order.
+  - One asset on a track lands on it at the snapped drop tick, wherever that is (no overlap check).
+  - Several assets get a new track each, named after the file, below the hovered track. With Shift
+    held (`sequential`) they go back to back on the hovered track instead.
+  - Over the empty area below the last track the new tracks go last: one per file, or one holding
+    them all with Shift. Tracks and clips are one "Drop Files" history step.
+  - Drops from the file manager arrive through `Window.files_dropped` (`Arranger._on_files_dropped`).
+    Godot reports such a drag only at the release, so there is no preview, and the file manager has
+    the keyboard, so Shift is unknown: several files open `%FileDropMenu` to pick the layout.
+    The window takes focus before the menu opens, because a popup closes when its window gains focus.
+  - Clips laid out back to back each take their file's length when it is known (a pool clip of the
+    same file, or `PreviewPlayer.known_duration_s`: the Browser prefetches the lengths with
+    `prefetch_info` when a drag starts), else the 4-beat placeholder. The drop is refused when that
+    layout would overlap a clip on the track, like Paste and Duplicate.
   - `Project.track_drop_sequence` keeps the group; each `/audiofile/decode/ready` re-packs it at
     the clips' real lengths and updates the create commands, so redo keeps the layout (no extra
     history entry). The group is let go, as it stands, once every length is known, when the user

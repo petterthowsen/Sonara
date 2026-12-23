@@ -352,3 +352,12 @@ layout_mode = 2
 custom_minimum_size = Vector2(32, 32)
 layout_mode = 2
 text = "A"
+
+[node name="FileDropMenu" type="PopupMenu" parent="." unique_id=1650443821]
+unique_name_in_owner = true
+theme_type_variation = &"ContextMenuList"
+item_count = 2
+item_0/text = "New Track for Each File"
+item_0/id = 0
+item_1/text = "All on One Track, Back to Back"
+item_1/id = 1

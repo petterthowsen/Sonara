@@ -32,6 +32,15 @@ var logger : Log = Log.make("Arranger")
 ## The + button's menu: one entry per `TrackCreateMenu.Item`.
 var add_track_menu: PopupMenu
 
+## Asks how to lay out several files dropped from the file manager.
+@onready var file_drop_menu: PopupMenu = %FileDropMenu
+## Ids of the menu's items.
+enum FileDropChoice { TRACK_EACH, ONE_TRACK }
+## How long to wait for the window manager to focus the window before asking anyway.
+const FOCUS_WAIT_MSEC := 500
+var _dropped_files: Array[Asset] = []
+var _dropped_at := Vector2.ZERO
+
 @onready var add_track_button: Button = $VSplitContainer/ArrangeBody/ArrangeBottom/TracksPanelFooter/Buttons/AddTrackButton
 @onready var automation_view_toggle: Button = $VSplitContainer/ArrangeBody/ArrangeBottom/TracksPanelFooter/Buttons/AutomationViewToggle
 @onready var routing_view_toggle: Button = $VSplitContainer/ArrangeBody/ArrangeBottom/TracksPanelFooter/Buttons/RoutingViewToggle
@@ -223,6 +232,10 @@ func _ready():
 		marker_track.selection_start_requested.connect(_on_ruler_selection_start_requested)
 		marker_track.box_select_started.connect(_on_ruler_box_select_started)
 		marker_track.selection_manager = timeline.clip_selection_manager
+
+	timeline.header_column = tracks_panel
+	get_window().files_dropped.connect(_on_files_dropped)
+	file_drop_menu.id_pressed.connect(_on_file_drop_menu_id_pressed)
 
 	_ensure_selection_bounds_overlay()
 	if timeline and timeline.clip_selection_manager:
@@ -1031,6 +1044,51 @@ func _sync_ruler_selection() -> void:
 	for r: BaseRuler in [ruler, real_ruler]:
 		if r:
 			r.set_selection_range(start, end)
+
+
+## Audio files dropped from the file manager. Godot reports such a drag only here, at the release:
+## there is no hover to preview, and the file manager has the keyboard, so Shift isn't known.
+## Several files therefore ask how to lay them out.
+func _on_files_dropped(files: PackedStringArray) -> void:
+	if current_project == null or not is_visible_in_tree():
+		return
+	var assets := AssetClipDrop.from_files(files)
+	var at := _pointer_position()
+	if assets.is_empty():
+		logger.warn("Dropped files hold no supported audio (%s)" % ", ".join(FileSystemAssetProvider.AUDIO_EXTENSIONS))
+		return
+	if not DragDrop.is_point_visible(timeline, at):
+		return
+	if assets.size() == 1:
+		timeline.drop_files(assets, at, false)
+		return
+	_dropped_files = assets
+	_dropped_at = at
+	await _take_focus()
+	ContextMenuPopup.popup_at_point(file_drop_menu, at)
+
+
+func _on_file_drop_menu_id_pressed(id: int) -> void:
+	timeline.drop_files(_dropped_files, _dropped_at, id == FileDropChoice.ONE_TRACK)
+	_dropped_files = []
+
+
+## Focus the window and wait until it has the focus: a popup closes when its window gains it, so a
+## menu opened before that would vanish at once.
+func _take_focus() -> void:
+	var window := get_window()
+	var give_up_at := Time.get_ticks_msec() + FOCUS_WAIT_MSEC
+	window.grab_focus()
+	while not window.has_focus() and Time.get_ticks_msec() < give_up_at:
+		await get_tree().process_frame
+
+
+## The pointer in this viewport's coordinates, asked from the display server: no mouse events
+## arrive during a drag from another application, so the viewport's own position is stale.
+func _pointer_position() -> Vector2:
+	var window := get_window()
+	var local := Vector2(DisplayServer.mouse_get_position() - window.position)
+	return window.get_final_transform().affine_inverse() * local
 
 
 ## Draw time-range boundaries on the timeline overlay so they sit with the playhead.
