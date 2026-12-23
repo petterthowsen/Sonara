@@ -6,6 +6,8 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1-beta.1] - 2026-12-23
+
 ### Added
 
 - Drop audio files on the empty area below the arranger's tracks to get a new audio track named after the file. While dragging from the browser, a preview shows the new track and the clip.
