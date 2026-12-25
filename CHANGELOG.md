@@ -6,6 +6,8 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.2-beta.1] - 2026-12-25
+
 ### Changed
 
 - Scrolling and zooming are faster in the arranger and the clip editor, most of all in projects with many tracks or notes: vertical zoom in the arranger (#187), and scrolling and zooming in the clip editor (#167).
@@ -13,6 +15,7 @@ All notable user-visible changes to Sonara are listed here. The format follows
 
 ### Fixed
 
+- Notes on arranger clips no longer flash while zooming the timeline (#72).
 - Velocity stems in the clip editor could stay out of line with their notes after zooming, until the next redraw.
 
 ## [0.5.1-beta.1] - 2026-12-23
