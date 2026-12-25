@@ -123,7 +123,35 @@ func set_grid_helper(gh: GridHelper) -> void:
 func _on_grid_scale_changed() -> void:
 	"""Zoom, ppq, time signature or grid spacing changed (never plain scrolling)."""
 	# MidiEditor rescales the shared width itself on the same signal.
+	_scale_moved = true
 	_update_note_positions()
+
+
+## The part of this control whose notes are shown; no area shows every note.
+var _drawn_rect := Rect2()
+## Zoomed since the drawn part was last placed.
+var _scale_moved := false
+
+
+## MidiEditor: `view` is the part of this control on screen. Notes outside it (plus half a view
+## around it after a scroll, so the next steps change nothing) are hidden.
+func set_view(view: Rect2) -> void:
+	if not _scale_moved and _drawn_rect.encloses(view):
+		return
+	_drawn_rect = view if _scale_moved else view.grow_individual(
+			view.size.x * 0.5, view.size.y * 0.5, view.size.x * 0.5, view.size.y * 0.5)
+	_scale_moved = false
+	for i in get_child_count():
+		var note := get_child(i) as VisualNote
+		if note:
+			sync_on_screen(note)
+
+
+## Show or hide `note` from its place. The label is only kept up to date while it shows.
+func sync_on_screen(note: VisualNote) -> void:
+	note.on_screen = not _drawn_rect.has_area() or _drawn_rect.intersects(Rect2(note.position, note.size))
+	if note.on_screen:
+		note.update_label_visibility(layout.row_height)
 
 
 # Should be set to track or clip color
@@ -427,7 +455,7 @@ func visual_at_song_tick(ci: ClipInstance, nd: MidiNoteData, song_tick: int) -> 
 	if multi_clip_mode:
 		candidates.append_array(_repeats_of(ci, nd))
 	for vn in candidates:
-		if not vn.visible:
+		if not vn.plays:
 			continue
 		var pos := get_note_song_position(vn)
 		if song_tick >= pos.start_tick and song_tick < pos.end_tick:
@@ -558,7 +586,7 @@ func _update_note_positions() -> void:
 func get_all_visual_notes() -> Array[VisualNote]:
 	var notes: Array[VisualNote] = []
 	for child in get_children():
-		if child is VisualNote and child.midi_note_data and child.visible and not child.is_pending:
+		if child is VisualNote and child.midi_note_data and child.plays and not child.is_pending:
 			notes.append(child)
 	return notes
 
@@ -588,7 +616,7 @@ func _update_single_note_position(note: VisualNote) -> void:
 		if ci:
 			offset_ticks = ci.content_origin_ticks()
 			if not ci.plays_clip_span(note_data.start_tick, note_data.start_tick + note_data.duration_ticks):
-				note.visible = false
+				note.plays = false
 				return
 	else:
 		# SINGLE-CLIP MODE: Use position_offset_ticks (usually 0 in clip-mode)
@@ -597,15 +625,15 @@ func _update_single_note_position(note: VisualNote) -> void:
 	# Pitches with no row are hidden. Drum View's row set always covers every used
 	# pitch (REQ-016), so this only ever hides notes mid-rebuild.
 	if layout.row_of_pitch(note_data.note) < 0:
-		note.visible = false
+		note.plays = false
 		return
-	note.visible = true
+	note.plays = true
 
 	var rect := NotePlacement.note_rect(note_data, offset_ticks, layout, grid_helper)
 	note.set_drum_mode(layout.is_drum())
 	note.position = rect.position
 	note.size = rect.size
-	note.update_label_visibility(layout.row_height)
+	sync_on_screen(note)
 
 
 ## Place a loop repeat in its pass, cut off at the loop wrap; hidden when the note does not
@@ -617,13 +645,13 @@ func _update_repeat_position(note: VisualNote) -> void:
 	if note.repeat_pass < segs.size():
 		rect = NotePlacement.repeat_rect(note.midi_note_data, ci, segs[note.repeat_pass], layout, grid_helper)
 	if not rect.has_area():
-		note.visible = false
+		note.plays = false
 		return
-	note.visible = true
+	note.plays = true
 	note.set_drum_mode(layout.is_drum())
 	note.position = rect.position
 	note.size = rect.size
-	note.update_label_visibility(layout.row_height)
+	sync_on_screen(note)
 
 
 func get_note_song_position(note: VisualNote) -> Dictionary:
@@ -862,7 +890,7 @@ func visuals_sounding_at(tick: int, only_played: bool = true) -> Array[VisualNot
 		if not clip_instance.plays_content_tick(tick):
 			return out
 	for child in get_children():
-		if not (child is VisualNote and child.visible and child.midi_note_data) or child.is_pending:
+		if not (child is VisualNote and child.plays and child.midi_note_data) or child.is_pending:
 			continue
 		var pos := get_note_song_position(child)
 		if tick >= pos.start_tick and tick < pos.end_tick:
@@ -932,7 +960,7 @@ func _get_note_at_position(pos: Vector2) -> VisualNote:
 	# Iterate through children in reverse (top-most first), without copying the child list
 	for i in range(get_child_count() - 1, -1, -1):
 		var child := get_child(i) as VisualNote
-		if child and child.visible and not child.is_pending and child.get_rect().has_point(pos):
+		if child and child.plays and not child.is_pending and child.get_rect().has_point(pos):
 			return child
 	return null
 

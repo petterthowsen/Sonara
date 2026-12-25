@@ -146,7 +146,11 @@ func _draw_midi():
 			var y = (highest - note.note) * note_height
 			y = clampf(y, 0.0, size.y - note_height)
 
-			draw_rect(Rect2(x, y, w, note_height), note_color, true, -1.0, true)
+			# Whole-pixel rects, at least a pixel each way: plain rects batch into a few draw calls
+			# (antialiased ones don't), and a short note can't drop out between two zoom steps.
+			var left := roundf(x)
+			var top := roundf(y)
+			draw_rect(Rect2(left, top, maxf(1.0, roundf(x + w) - left), maxf(1.0, roundf(y + note_height) - top)), note_color)
 
 
 ## Expand [lowest, highest] to at least one octave, centered, clamped to 0–127.

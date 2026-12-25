@@ -201,7 +201,7 @@ func _test_alignment_with_notes() -> void:
 			if s["note_data"].start_tick == 1920 and not s["ghost"]:
 				stem = s
 		_assert(not stem.is_empty(), "round %d: the note at tick 1920 has a stem" % round)
-		var note_x: float = midi.h_scroll.global_position.x + stem["x_start"]
+		var note_x: float = midi.h_scroll.global_position.x + midi.stems_offset() + stem["x_start"]
 		var point_x: float = row.global_position.x + row.tick_to_x(1920)
 		_assert(absf(note_x - point_x) < 0.6, "round %d: tick 1920 sits at the note's x (%s vs %s)" % [round, point_x, note_x])
 		if round == 0:

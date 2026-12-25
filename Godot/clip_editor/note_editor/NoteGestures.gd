@@ -251,13 +251,14 @@ func _keep_dragged_out_visible(refs: Array) -> void:
 		if ref.pass_index > 0 or ref.instance == null or ref.instance.loop_enabled:
 			continue
 		var vn := editor.visual_of_ref(ref)
-		if vn == null or vn.visible:
+		if vn == null or vn.plays:
 			continue
 		var rect := NotePlacement.note_rect(ref.data, ref.instance.content_origin_ticks(), editor.layout, editor.grid_helper)
 		if rect.has_area():
-			vn.visible = true
+			vn.plays = true
 			vn.position = rect.position
 			vn.size = rect.size
+			editor.sync_on_screen(vn)
 
 
 ## Alt auto mode: while the mouse is within ALT_AXIS_THRESHOLD of where Alt engaged the drag is

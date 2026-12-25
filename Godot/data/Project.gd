@@ -1320,9 +1320,18 @@ func get_track_children(track: Track) -> Array[Track]:
 
 func get_visual_track_list() -> Array[Track]:
 	"""Build a flat list of tracks in visual order from the hierarchy."""
+	# Group the tracks by parent once: looking every track's children up in the whole list is
+	# quadratic, and both arranger columns ask for this order often.
+	var children := {}  # parent id (-1 = root) -> Array[Track]
+	for t in tracks:
+		var parent_id := maxi(t.parent_track_id, -1)
+		if not children.has(parent_id):
+			children[parent_id] = [] as Array[Track]
+		children[parent_id].append(t)
+	for siblings: Array[Track] in children.values():
+		siblings.sort_custom(func(a, b): return a.order < b.order)
 	var result: Array[Track] = []
-	for root in _sorted_track_siblings(-1):
-		_add_track_and_descendants_to_list(root, result)
+	_add_children_to_list(-1, children, result)
 	return result
 
 
@@ -1336,11 +1345,13 @@ func _sorted_track_siblings(parent_id: int) -> Array[Track]:
 	return siblings
 
 
-func _add_track_and_descendants_to_list(track: Track, result: Array[Track]) -> void:
-	"""Recursively add a track and all its descendants to a list."""
-	result.append(track)
-	for child in get_track_children(track):
-		_add_track_and_descendants_to_list(child, result)
+func _add_children_to_list(parent_id: int, children: Dictionary, result: Array[Track]) -> void:
+	"""Append the tracks under `parent_id`, each followed by all its descendants."""
+	if not children.has(parent_id):
+		return
+	for child: Track in children[parent_id]:
+		result.append(child)
+		_add_children_to_list(child.id, children, result)
 
 
 # ============================================================================

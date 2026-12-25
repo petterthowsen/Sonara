@@ -45,6 +45,21 @@ var is_pending: bool = false:
 		is_pending = p
 		modulate.a = 0.6 if p else 1.0
 
+## The note sounds here: its instance plays it, in this loop pass, and its pitch has a row.
+## Everything that asks which notes there are reads this, not `visible`.
+var plays: bool = true:
+	set(p):
+		plays = p
+		visible = plays and on_screen
+
+## False while the note is outside the part of the editor being drawn (NoteContainer.set_view).
+## Its position and size stay right, for hit-testing and selection, but it is hidden: redrawing
+## every note of a track on each zoom step is slow, and most of them are off screen.
+var on_screen: bool = true:
+	set(on):
+		on_screen = on
+		visible = plays and on_screen
+
 ## True while the note is drawn as a Drum View hit marker rather than a bar.
 ## The stored duration is untouched either way (REQ-022).
 ## Name pitches with flats (key spelling, pushed by NoteContainer).
@@ -91,6 +106,11 @@ func _ready():
 		label.anchor_bottom = 1.0 - VELOCITY_BAR_HEIGHT_FRACTION
 		label.offset_top = 0.0
 		label.offset_bottom = 0.0
+		# Sized by its text, not by the note: a zoom resizes every note, and laying out and
+		# shaping every label with it is slow. The label only shows when it fits anyway.
+		label.anchor_right = 0.0
+		label.offset_right = label.offset_left
+		label.grow_horizontal = Control.GROW_DIRECTION_END
 	_base_style = get_theme_stylebox("panel") as StyleBoxFlat
 	_apply_absolute_layout()
 	if label:

@@ -298,14 +298,10 @@ func _sync_layout_height() -> void:
 	if floor > track.height:
 		if _pre_layout_height < 0:
 			_pre_layout_height = track.height
-		# TEMP DIAG
-		logger.info("[layout] grow floor=%d track_h=%d size=%s" % [floor, track.height, size])
 		_apply_layout_height(floor)
 	elif _pre_layout_height >= 0 and floor <= _pre_layout_height:
 		var restore := _pre_layout_height
 		_pre_layout_height = -1
-		# TEMP DIAG
-		logger.info("[layout] restore %d (floor=%d size=%s)" % [restore, floor, size])
 		_apply_layout_height(restore)
 
 

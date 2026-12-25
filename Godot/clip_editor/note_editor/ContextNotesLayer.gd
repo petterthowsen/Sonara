@@ -6,8 +6,11 @@
 ## count depends on the active track alone, however many tracks are visible.
 ##
 ## Lives inside MidiEditor's h_scroll, behind the active NoteEditor, and is as large as it.
-## MidiEditor tells it which part of that space is on screen (`view_rect`); only notes in
-## that part are drawn or searched.
+## MidiEditor tells it which part of that space is on screen (`view_rect`); only notes in and
+## around that part are drawn or searched.
+##
+## The notes are drawn by a child of size zero (`_canvas`). This control is as large as the
+## content, so it is resized while zooming and scrolling, and every resize redraws a control.
 class_name ContextNotesLayer extends Control
 
 ## Something that sets how far right the content reaches changed (an instance moved).
@@ -34,12 +37,12 @@ var grid_helper: GridHelper = null:
 	set(gh):
 		if grid_helper == gh:
 			return
-		if grid_helper and grid_helper.scale_changed.is_connected(queue_redraw):
-			grid_helper.scale_changed.disconnect(queue_redraw)
+		if grid_helper and grid_helper.scale_changed.is_connected(_on_scale_changed):
+			grid_helper.scale_changed.disconnect(_on_scale_changed)
 		grid_helper = gh
 		if grid_helper:
-			grid_helper.scale_changed.connect(queue_redraw)
-		queue_redraw()
+			grid_helper.scale_changed.connect(_on_scale_changed)
+		redraw_notes()
 
 var layout: LaneLayout = LaneLayout.chromatic():
 	set(l):
@@ -52,12 +55,33 @@ var layout: LaneLayout = LaneLayout.chromatic():
 		_on_layout_changed()
 
 ## The part of this control that is on screen, in its own coordinates. Set every frame by
-## MidiEditor; only a change redraws.
+## MidiEditor; only leaving what is already drawn (`_drawn_rect`) redraws.
 var view_rect := Rect2():
 	set(r):
 		if view_rect != r:
 			view_rect = r
-			queue_redraw()
+			if _scale_moved or not _drawn_rect.encloses(r):
+				redraw_notes()
+
+## The part of this control the last draw covered.
+var _drawn_rect := Rect2()
+## Zoomed since the last draw. A zoom redraws on every frame, so it draws just the view; a scroll
+## draws half a view more on every side, so the next steps redraw nothing.
+var _scale_moved := false
+var _canvas := Control.new()
+
+## Test hook: how many times the notes were drawn.
+var draws := 0
+
+
+## Redraw the notes after a change to them, their look or their place.
+func redraw_notes() -> void:
+	_canvas.queue_redraw()
+
+
+func _on_scale_changed() -> void:
+	_scale_moved = true
+	redraw_notes()
 
 ## The tracks in list order, and which of them can be hit and erased.
 var _tracks: Array[Track] = []
@@ -70,12 +94,12 @@ var selection: NoteSelectionModel = null:
 	set(m):
 		if selection == m:
 			return
-		if selection and selection.set_changed.is_connected(queue_redraw):
-			selection.set_changed.disconnect(queue_redraw)
+		if selection and selection.set_changed.is_connected(redraw_notes):
+			selection.set_changed.disconnect(redraw_notes)
 		selection = m
 		if selection:
-			selection.set_changed.connect(queue_redraw)
-		queue_redraw()
+			selection.set_changed.connect(redraw_notes)
+		redraw_notes()
 
 ## Ctrl+drag duplicates of notes of other tracks, not in any clip yet: {data (start in song
 ## ticks), track}. Drawn translucent.
@@ -84,7 +108,7 @@ var _pending: Array = []
 
 func set_pending_notes(pending: Array) -> void:
 	_pending = pending.duplicate()
-	queue_redraw()
+	redraw_notes()
 
 
 ## The track that is not drawn because a NoteEditor shows it (the active one).
@@ -92,7 +116,7 @@ var excluded_track: Track = null:
 	set(t):
 		if excluded_track != t:
 			excluded_track = t
-			queue_redraw()
+			redraw_notes()
 
 ## Clips whose note signals are connected.
 var _watched_clips: Dictionary = {}  # Clip -> true
@@ -109,6 +133,9 @@ var index_builds := 0
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layout.changed.connect(_on_layout_changed)
+	_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_canvas.draw.connect(_draw_notes)
+	add_child(_canvas, false, Node.INTERNAL_MODE_FRONT)
 
 
 func _get_minimum_size() -> Vector2:
@@ -117,7 +144,7 @@ func _get_minimum_size() -> Vector2:
 
 func _on_layout_changed() -> void:
 	update_minimum_size()
-	queue_redraw()
+	redraw_notes()
 
 
 ## Know `tracks` (list order). `editable` is the subset whose notes `note_at` can hit.
@@ -133,7 +160,7 @@ func set_tracks(tracks: Array[Track], editable: Array[Track]) -> void:
 	_editable.clear()
 	for t in editable:
 		_editable[t] = true
-	queue_redraw()
+	redraw_notes()
 
 
 ## Opacity of a track's notes: editable tracks slightly dimmed, view-only ones more.
@@ -205,23 +232,23 @@ func _exit_tree() -> void:
 func _on_track_color_changed(_color: Color) -> void:
 	track_recolored.emit()
 	_shades.clear()
-	queue_redraw()
+	redraw_notes()
 
 
 func _on_instance_modified() -> void:
-	queue_redraw()
+	redraw_notes()
 	content_extent_changed.emit()
 
 
 func _on_instance_added(instance: ClipInstance) -> void:
 	_watch_instance(instance)
-	queue_redraw()
+	redraw_notes()
 	content_extent_changed.emit()
 	notes_changed.emit()
 
 
 func _on_instance_removed(_instance: ClipInstance) -> void:
-	queue_redraw()
+	redraw_notes()
 	content_extent_changed.emit()
 	notes_changed.emit()
 
@@ -251,7 +278,7 @@ func _unwatch_clip(c: Clip) -> void:
 
 func _on_clip_notes_changed(_note: MidiNoteData, c: Clip) -> void:
 	_index.erase(c)
-	queue_redraw()
+	redraw_notes()
 	notes_changed.emit()
 
 
@@ -329,13 +356,17 @@ static func _shade_of(velocity: float) -> int:
 	return clampi(roundi(normalized * (VisualNote.VELOCITY_SHADES - 1)), 0, VisualNote.VELOCITY_SHADES - 1)
 
 
-func _draw() -> void:
+func _draw_notes() -> void:
+	draws += 1
+	_drawn_rect = view_rect if _scale_moved else view_rect.grow_individual(
+			view_rect.size.x * 0.5, view_rect.size.y * 0.5, view_rect.size.x * 0.5, view_rect.size.y * 0.5)
+	_scale_moved = false
 	if grid_helper == null or _tracks.is_empty():
 		return
-	var first_tick := grid_helper.pixels_to_ticks(view_rect.position.x)
-	var last_tick := grid_helper.pixels_to_ticks(view_rect.end.x)
-	var top := view_rect.position.y - layout.row_height
-	var bottom := view_rect.end.y
+	var first_tick := grid_helper.pixels_to_ticks(_drawn_rect.position.x)
+	var last_tick := grid_helper.pixels_to_ticks(_drawn_rect.end.x)
+	var top := _drawn_rect.position.y - layout.row_height
+	var bottom := _drawn_rect.end.y
 	for t in _tracks:
 		if t == excluded_track:
 			continue
@@ -357,8 +388,8 @@ func _draw() -> void:
 		if rect.has_area() and rect.end.y >= top and rect.position.y <= bottom:
 			var fill := _fills_for(entry.track)[_shade_of(entry.data.velocity)]
 			fill.a = 0.55
-			draw_rect(rect, fill)
-			draw_rect(rect, SELECTED_OUTLINE, false, 1.0)
+			_canvas.draw_rect(rect, fill)
+			_canvas.draw_rect(rect, SELECTED_OUTLINE, false, 1.0)
 
 
 func _draw_instance(ci: ClipInstance, fills: PackedColorArray, alpha: float,
@@ -390,12 +421,12 @@ func _fill(rect: Rect2, fills: PackedColorArray, nd: MidiNoteData, alpha: float)
 		return
 	var color := fills[_shade_of(nd.velocity)]
 	color.a = alpha
-	draw_rect(rect, color)
+	_canvas.draw_rect(rect, color)
 
 
 func _draw_selected(rect: Rect2, fills: PackedColorArray, nd: MidiNoteData) -> void:
-	draw_rect(rect, fills[_shade_of(nd.velocity)])
-	draw_rect(rect, SELECTED_OUTLINE, false, 1.0)
+	_canvas.draw_rect(rect, fills[_shade_of(nd.velocity)])
+	_canvas.draw_rect(rect, SELECTED_OUTLINE, false, 1.0)
 
 
 ## The selected notes, straight from the refs: every visual of each (its note on every instance

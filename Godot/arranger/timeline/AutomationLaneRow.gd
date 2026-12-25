@@ -560,11 +560,9 @@ func _draw_unresolved_overlay() -> void:
 func _visible_x_range() -> Vector2:
 	if timeline == null or timeline.grid_helper == null:
 		return Vector2(0.0, size.x)
-	# Not clamped to size.x: the row may be drawn before layout widens it for a zoom in, and
-	# clip_contents trims anything past the edge anyway.
-	var start_x := maxf(0.0, timeline.grid_helper.scroll_position)
-	var end_x := start_x + timeline.get_viewport_width()
-	return Vector2(start_x, end_x)
+	# May reach past the view (so a short scroll redraws nothing) and past size.x (the row may be
+	# drawn before layout widens it for a zoom in); clip_contents trims the rest.
+	return timeline.get_draw_window()
 
 
 # ---------------------------------------------------------------------------

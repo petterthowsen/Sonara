@@ -178,6 +178,7 @@ var _fade_accent := Color("#624d99")
 ## The clip name, shaped once per rename and trimmed with an ellipsis to the header width.
 var _name_line := TextLine.new()
 var _name_text: String = ""
+var _name_full_width: float = 0.0
 
 ## Own hover, cursor, and mouse-filter so child visuals don't steal clip clicks.
 func _ready() -> void:
@@ -308,7 +309,6 @@ func _on_instance_modified() -> void:
 		return
 	var width = timeline.ticks_to_pixels(clip_instance.duration_ticks)
 	position.x = timeline.ticks_to_pixels(clip_instance.start_ticks)
-	custom_minimum_size.x = width
 	size.x = width
 	modulate.a = 0.45 if clip_instance.muted else 1.0
 	_update_waveform()
@@ -326,13 +326,30 @@ func _bind_grid_helper() -> void:
 	_unbind_grid_helper()
 	_bound_grid_helper = gh
 	if gh:
-		gh.scale_changed.connect(_update_waveform)
+		gh.scale_changed.connect(_on_grid_scale_changed)
 
 
 func _unbind_grid_helper() -> void:
-	if _bound_grid_helper and _bound_grid_helper.scale_changed.is_connected(_update_waveform):
-		_bound_grid_helper.scale_changed.disconnect(_update_waveform)
+	if _bound_grid_helper and _bound_grid_helper.scale_changed.is_connected(_on_grid_scale_changed):
+		_bound_grid_helper.scale_changed.disconnect(_on_grid_scale_changed)
 	_bound_grid_helper = null
+
+
+## The zoom changed while the clip was off screen (the Timeline hides those): its waveform and
+## loop dividers are brought up to date when it shows again.
+var _scale_stale := false
+
+
+func _on_grid_scale_changed() -> void:
+	if not visible:
+		_scale_stale = true
+		return
+	_scale_stale = false
+	# Notes follow the clip's size on their own (MidiclipRenderer).
+	if _is_audio_clip():
+		_update_waveform()
+	elif not _loop_boundaries.is_empty():
+		_loop_overlay.queue_redraw()
 
 
 ## Point the WaveformView at the clip's peak data and map timeline ticks to source frames.
@@ -529,7 +546,6 @@ func _update_from_clip_instance() -> void:
 	var width = timeline.ticks_to_pixels(clip_instance.duration_ticks)
 
 	position.x = start_x
-	custom_minimum_size.x = width
 	size.x = width
 	_update_waveform()
 
@@ -540,7 +556,11 @@ func _update_from_clip_instance() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:
 		queue_redraw()
-		_queue_fade_redraw()
+		if _is_audio_clip():
+			_queue_fade_redraw()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED:
+		if _scale_stale and visible:
+			_on_grid_scale_changed()
 	elif what == NOTIFICATION_THEME_CHANGED:
 		_shape_name()
 		_refresh_fade_accent()
@@ -556,33 +576,43 @@ func _draw() -> void:
 	PerfRecorder.end(&"TimelineClip._draw")
 
 
+## What _track_fill_style was last built from: [style, track color].
+var _track_fill_key: Array = []
+
+
+## Build the track-colored variant of `style`. A private copy: editing the shared (watched) style
+## would redraw every clip. Kept until the state or the color changes, since a zoom redraws
+## every visible clip on every frame.
+func _update_track_fill_style(style: StyleBoxFlat) -> void:
+	var key := [style, track_color]
+	if _track_fill_style != null and key == _track_fill_key:
+		return
+	_track_fill_key = key
+	_track_fill_style = StyleBoxFlat.new()
+	_track_fill_style.border_color = style.border_color
+	_track_fill_style.border_width_left = style.border_width_left
+	_track_fill_style.border_width_top = style.border_width_top
+	_track_fill_style.border_width_right = style.border_width_right
+	_track_fill_style.border_width_bottom = style.border_width_bottom
+	_track_fill_style.corner_radius_top_left = style.corner_radius_top_left
+	_track_fill_style.corner_radius_top_right = style.corner_radius_top_right
+	_track_fill_style.corner_radius_bottom_left = style.corner_radius_bottom_left
+	_track_fill_style.corner_radius_bottom_right = style.corner_radius_bottom_right
+	var lift := 0.0
+	if style == style_selected:
+		lift = 0.2
+	elif style == style_hovered:
+		lift = 0.1
+	var fill := Utils.header_color(track_color, TRACK_FILL_BRIGHTNESS, TRACK_FILL_SATURATION)
+	_track_fill_style.bg_color = Color(fill.lightened(lift), TRACK_FILL_ALPHA)
+
+
 func _draw_body() -> void:
 	"""Draw the body stylebox, the header band and the clip name."""
 	var style := _get_current_style()
 	if style:
 		if Settings.get_value(SETTING_COLOR_BY_TRACK):
-			# Draw from a private copy: editing the shared (watched) style would redraw every clip.
-			if _track_fill_style == null:
-				_track_fill_style = StyleBoxFlat.new()
-			_track_fill_style.bg_color = Color(0, 0, 0, 0)
-			_track_fill_style.border_color = style.border_color
-			_track_fill_style.set_border_width_all(0)
-			_track_fill_style.border_width_left = style.border_width_left
-			_track_fill_style.border_width_top = style.border_width_top
-			_track_fill_style.border_width_right = style.border_width_right
-			_track_fill_style.border_width_bottom = style.border_width_bottom
-			_track_fill_style.set_corner_radius_all(0)
-			_track_fill_style.corner_radius_top_left = style.corner_radius_top_left
-			_track_fill_style.corner_radius_top_right = style.corner_radius_top_right
-			_track_fill_style.corner_radius_bottom_left = style.corner_radius_bottom_left
-			_track_fill_style.corner_radius_bottom_right = style.corner_radius_bottom_right
-			var lift := 0.0
-			if style == style_selected:
-				lift = 0.2
-			elif style == style_hovered:
-				lift = 0.1
-			var fill := Utils.header_color(track_color, TRACK_FILL_BRIGHTNESS, TRACK_FILL_SATURATION)
-			_track_fill_style.bg_color = Color(fill.lightened(lift), TRACK_FILL_ALPHA)
+			_update_track_fill_style(style)
 			style = _track_fill_style
 		style.draw(get_canvas_item(), Rect2(Vector2.ZERO, size))
 	if is_sibling_selected:
@@ -607,7 +637,10 @@ func _draw_body() -> void:
 		width -= _draw_link_icon(margin_right + badge_width)
 	if width <= 0.0:
 		return
-	_name_line.width = width
+	# Trimming reshapes the line, so only a name that doesn't fit is given a width.
+	var trim_width := -1.0 if _name_full_width <= width else width
+	if _name_line.width != trim_width:
+		_name_line.width = trim_width
 	var color := name_settings.font_color if name_settings else Color.WHITE
 	if not is_selected:
 		color = color.darkened(NAME_UNSELECTED_DARKEN)
@@ -692,6 +725,8 @@ func _shape_name() -> void:
 		var font: Font = name_settings.font if name_settings and name_settings.font else get_theme_font("font", "Label")
 		var font_size: int = name_settings.font_size if name_settings else get_theme_font_size("font_size", "Label")
 		_name_line.add_string(_name_text, font, font_size)
+		_name_line.width = -1.0
+		_name_full_width = _name_line.get_line_width()
 	queue_redraw()
 
 
@@ -709,6 +744,7 @@ func _get_current_style() -> StyleBoxFlat:
 
 func _update_style() -> void:
 	"""Trigger redraw to update visual appearance."""
+	_track_fill_key = []
 	_layout_clip_renderer()
 	queue_redraw()
 	_queue_fade_redraw()

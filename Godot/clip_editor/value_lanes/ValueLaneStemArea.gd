@@ -142,7 +142,7 @@ func _origin_offset() -> float:
 ## Stem x in this control's coordinates.
 func stem_x(stem: Dictionary) -> float:
 	var x: float = stem["x_end"] if descriptor.anchor == NoteValueDescriptor.Anchor.END else stem["x_start"]
-	return x + _origin_offset()
+	return x + _origin_offset() + midi_editor.stems_offset()
 
 
 ## y of the top of a stem with value `v`.
@@ -170,7 +170,14 @@ func _draw() -> void:
 	var stems := _current_stems()
 	var dim := _has_selection(stems)
 	var hovered: Array[Dictionary] = []
+	# Skip what is off screen before anything else: with many notes, most of them are.
+	var x_key := "x_end" if descriptor.anchor == NoteValueDescriptor.Anchor.END else "x_start"
+	var left := -(_origin_offset() + midi_editor.stems_offset())
+	var right := left + size.x
 	for stem in stems:
+		var x: float = stem[x_key]
+		if x < left or x > right:
+			continue
 		if _is_highlighted(stem["note_data"]):
 			hovered.append(stem)
 		else:
@@ -190,11 +197,13 @@ func _handle_rects(stems: Array[Dictionary]) -> Dictionary:
 	var hi := -INF
 	var top := INF
 	var count := 0
+	var x_key := "x_end" if descriptor.anchor == NoteValueDescriptor.Anchor.END else "x_start"
+	var offset := _origin_offset() + midi_editor.stems_offset()
 	for stem in stems:
 		if not stem["selected"] or stem["ghost"]:
 			continue
 		count += 1
-		var x := stem_x(stem)
+		var x: float = stem[x_key] + offset
 		lo = minf(lo, x)
 		hi = maxf(hi, x)
 		top = minf(top, stem_top(descriptor.get_value(stem["note_data"])))

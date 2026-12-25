@@ -18,6 +18,8 @@ const MIN_TIMELINE_BARS: int = 32  # Show at least 32 bars
 ## The width grows in steps of this many bars. It follows the scroll position (infinite scroll),
 ## and every width change relayouts every lane and clip, so it must not change on every frame.
 const WIDTH_STEP_BARS: int = 16
+## The timeline is made this many times wider than it needs to be (see _update_timeline_width).
+const WIDTH_SLACK := 1.5
 # Instanced (not TimelineTrack.new()) so the colors/border set on the scene apply
 const TimelineTrackScene = preload("res://arranger/timeline/TimelineTrack.tscn")
 
@@ -27,19 +29,19 @@ const TimelineTrackScene = preload("res://arranger/timeline/TimelineTrack.tscn")
 @export var grid_color_bar: Color = Color(0.5, 0.5, 0.5, 0.66):
 	set(value):
 		grid_color_bar = value
-		queue_redraw()
+		_grid_dirty = true
 
 ## Palette middle: beat lines. Also where a bar sits when it is the only level visible.
 @export var grid_color_beat: Color = Color(0.35, 0.35, 0.35, 0.47):
 	set(value):
 		grid_color_beat = value
-		queue_redraw()
+		_grid_dirty = true
 
 ## Palette faint end: the finest subdivision level. Lines pick a point between the three colours by weight.
 @export var grid_color_tick: Color = Color(0.21, 0.21, 0.21, 0.2):
 	set(value):
 		grid_color_tick = value
-		queue_redraw()
+		_grid_dirty = true
 
 # Grid helper for consistent snapping (set by Arranger)
 var grid_helper: GridHelper:
@@ -49,12 +51,15 @@ var grid_helper: GridHelper:
 		# Disconnect from old grid_helper if any
 		if _grid_helper and _grid_helper.changed.is_connected(_on_grid_helper_changed):
 			_grid_helper.changed.disconnect(_on_grid_helper_changed)
+			_grid_helper.scale_changed.disconnect(_on_grid_scale_changed)
 
 		_grid_helper = value
 
 		# Connect to new grid_helper for scroll position updates
 		if _grid_helper:
+			_grid_helper.scale_changed.connect(_on_grid_scale_changed)
 			_grid_helper.changed.connect(_on_grid_helper_changed)
+			_on_grid_scale_changed()
 
 		if clip_selection_manager:
 			clip_selection_manager.grid_helper = value
@@ -148,11 +153,46 @@ func _ready():
 func _on_grid_helper_changed() -> void:
 	"""Update timeline width when grid_helper properties change (scroll, zoom, etc)."""
 	_update_timeline_width()
-	# Scroll/zoom changes shift which part of the grid is visible. The row backgrounds and the
-	# automation curves only draw the visible range, so they redraw (a pure scroll doesn't
-	# resize anything, so NOTIFICATION_RESIZED won't fire). Track lanes draw nothing themselves.
-	# A zoom frame changes the grid several times; the lane rows redraw once, from _process.
+
+
+## Zoom, signature or grid spacing changed (never plain scrolling): everything drawn in ticks
+## moves. A zoom frame can change the grid several times; the grid and the lane rows redraw once,
+## from _process.
+func _on_grid_scale_changed() -> void:
+	_draw_window = Vector2.ZERO
+	_scale_dirty = true
 	queue_redraw()
+
+
+## Content x range the grid lines and automation curves are drawn for. It is wider than the view
+## after a scroll, so most scroll frames redraw nothing; see _sync_draw_window.
+var _draw_window := Vector2.ZERO
+## The scale changed since the window was last placed.
+var _scale_dirty := false
+## The grid lines no longer match the window, the scale or the colors.
+var _grid_dirty := true
+
+
+## The content x range to draw, always covering what is on screen.
+func get_draw_window() -> Vector2:
+	_sync_draw_window()
+	return _draw_window
+
+
+## Move the draw window when the view has left it. A scroll leaves room for one more view on
+## each side. A zoom redraws every frame anyway, so it draws only the view itself.
+func _sync_draw_window() -> void:
+	if grid_helper == null:
+		return
+	# Not clamped to size.x: layout may not have widened the timeline for a zoom in yet.
+	var start := maxf(0.0, grid_helper.scroll_position)
+	var width := get_viewport_width()
+	if not _scale_dirty and start >= _draw_window.x and start + width <= _draw_window.y:
+		return
+	var margin := 0.0 if _scale_dirty else width
+	_draw_window = Vector2(maxf(0.0, start - margin), start + width + margin)
+	_scale_dirty = false
+	_grid_dirty = true
 	_lane_view_dirty = true
 
 
@@ -167,6 +207,9 @@ var _stale_lane_rows: Dictionary = {}
 
 func _process(_delta: float) -> void:
 	_update_clip_windows()
+	_sync_draw_window()
+	if _grid_dirty:
+		_update_grid_lines()
 	_update_lane_rows()
 	_update_drop_preview()
 
@@ -442,6 +485,11 @@ func _update_visual_order() -> void:
 			timeline_tracks.append(child as TimelineTrack)
 	
 	logger.info("Updated visual order (%d rows)" % rows.size())
+
+
+## The rows as last laid out (see AutomationRowOrder.build). Read-only.
+func get_rows() -> Array:
+	return _fold_rows
 
 
 ## Hide TimelineTracks of tracks folded away (not in `rows`); apply_heights() shows the rest.
@@ -871,9 +919,11 @@ func _update_timeline_width() -> void:
 	# Convert to pixels
 	var timeline_width = ticks_to_pixels(timeline_ticks)
 
-	# Set minimum width on this container
-	if custom_minimum_size.x != timeline_width:
-		custom_minimum_size.x = timeline_width
+	# A width change lays out and redraws every row, and a zoom would change it on every frame. So
+	# grow with room to spare, and keep a width that is too large until it is far too large.
+	var current := custom_minimum_size.x
+	if timeline_width > current or timeline_width * WIDTH_SLACK * WIDTH_SLACK < current:
+		custom_minimum_size.x = ceilf(timeline_width * WIDTH_SLACK)
 
 # ============================================================================
 # COORDINATE CONVERSION
@@ -2078,17 +2128,9 @@ static func make_unique_per_track_commands(proj: Project, instances: Array[ClipI
 	return cmds
 
 
-## Content x range currently inside the scroll viewport.
-func get_visible_x_range() -> Vector2:
-	var start_x := 0.0
-	if grid_helper:
-		start_x = clampf(grid_helper.scroll_position, 0.0, size.x)
-	return Vector2(start_x, clampf(start_x + get_viewport_width(), 0.0, size.x))
-
-
 ## Canvas item for the grid lines: a child of this node's canvas item with a draw index past every
 ## row's, so the grid draws above the clips and lanes while still sharing this node's transform,
-## clip and visibility. Rebuilt from _draw, so it redraws exactly when the row backgrounds do.
+## clip and visibility. Filled by _update_grid_lines.
 var _grid_canvas_item: RID
 
 
@@ -2120,63 +2162,59 @@ func _draw_body() -> void:
 		draw_rect(rect, theme_stroke, false, 2.0)
 
 
-## Every row's fill and bottom border in one pass beneath the rows, and the grid in one pass above
-## them (see `_grid_canvas_item`), so the lines stay visible over clips filled with their track
-## color. Only the visible x range is drawn, so a horizontal scroll redraws these two canvas
-## items; a vertical scroll redraws nothing. Children draw between the two: clips over track
-## lanes, curves and points over automation lanes.
+## Every row's fill and bottom border in one pass beneath the rows; the grid lines go above them
+## (see `_grid_canvas_item`), so they stay visible over clips filled with their track color.
+## Rows are drawn across the whole timeline, so scrolling redraws nothing here. Children draw
+## between the two: clips over track lanes, curves and points over automation lanes.
 func _draw_row_backgrounds() -> void:
-	var grid_ci := _get_grid_canvas_item()
-	RenderingServer.canvas_item_clear(grid_ci)
-	var visible_x := get_visible_x_range()
-	if visible_x.y <= visible_x.x:
-		return
-	var width := visible_x.y - visible_x.x
+	var width := size.x
 	var rows_bottom := 0.0
+	var borders: Array[Rect2] = []
+	var border_colors: PackedColorArray = []
 	for child in get_children():
 		var row := child as Control
 		if row == null or not row.visible:
 			continue
+		var bottom := row.position.y + row.size.y
+		var thickness := 1.0
 		if row is TimelineTrack:
-			draw_rect(Rect2(visible_x.x, row.position.y, width, row.size.y), row.get_lane_color(), true)
-		elif row is AutomationLaneRow:
-			# The automation header's darker tint of the track color, so row and header match.
-			draw_rect(Rect2(visible_x.x, row.position.y, width, row.size.y), row.get_lane_color(), true)
-		else:
+			thickness = row.border_thickness
+		elif not row is AutomationLaneRow:
 			continue
-		rows_bottom = maxf(rows_bottom, row.position.y + row.size.y)
+		# An automation lane uses its header's darker tint of the track color, so they match.
+		draw_rect(Rect2(0.0, row.position.y, width, row.size.y), row.get_lane_color(), true)
+		if thickness > 0:
+			borders.append(Rect2(0.0, bottom - thickness, width, thickness))
+			border_colors.append(row.border_color)
+		rows_bottom = maxf(rows_bottom, bottom)
+	for i in borders.size():
+		draw_rect(borders[i], border_colors[i], true)
 
-	if grid_helper:
-		_draw_grid_lines(grid_ci, visible_x.x, visible_x.y, rows_bottom)
-
-	for child in get_children():
-		var row := child as Control
-		if row == null or not row.visible:
-			continue
-		if row is TimelineTrack:
-			var thickness: float = row.border_thickness
-			if thickness > 0:
-				draw_rect(Rect2(visible_x.x, row.position.y + row.size.y - thickness, width, thickness), row.border_color, true)
-		elif row is AutomationLaneRow:
-			var y: float = row.position.y + row.size.y - 1.0
-			draw_line(Vector2(visible_x.x, y), Vector2(visible_x.y, y), row.border_color, 1.0)
+	# The lines are one unit tall and stretched down to the last row, so a change of row
+	# heights only moves the transform.
+	var grid_ci := _get_grid_canvas_item()
+	RenderingServer.canvas_item_set_visible(grid_ci, rows_bottom > 0.0)
+	RenderingServer.canvas_item_set_transform(grid_ci,
+			Transform2D(Vector2.RIGHT, Vector2(0.0, rows_bottom), Vector2.ZERO))
 
 
-## Vertical grid lines into canvas item `ci`, between content x `start_x` and `end_x`, from the top
-## down to `bottom`. Content coordinates: the timeline scrolls inside a ScrollContainer, so no
-## scroll offset applies.
-func _draw_grid_lines(ci: RID, start_x: float, end_x: float, bottom: float) -> void:
-	if end_x <= start_x or bottom <= 0.0:
+## Vertical grid lines for the draw window. Content coordinates: the timeline scrolls inside a
+## ScrollContainer, so no scroll offset applies.
+func _update_grid_lines() -> void:
+	_grid_dirty = false
+	var ci := _get_grid_canvas_item()
+	RenderingServer.canvas_item_clear(ci)
+	if grid_helper == null or _draw_window.y <= _draw_window.x:
 		return
-	for line in grid_helper.get_visible_grid_lines(start_x, end_x, 0.0, false):
+	for line in grid_helper.get_visible_grid_lines(_draw_window.x, _draw_window.y, 0.0, false):
 		var x: float = line.x
-		if x < start_x or x > end_x:
+		if x < _draw_window.x or x > _draw_window.y:
 			continue
 		# Whole-pixel rects at the rounded x, as GridRenderer draws them, so every line of a
 		# level has the same strength at any zoom or scroll.
 		var width: float = line.width()
 		var left := roundf(x) - floorf(width * 0.5)
-		RenderingServer.canvas_item_add_rect(ci, Rect2(left, 0.0, width, bottom), line.color(grid_color_tick, grid_color_beat, grid_color_bar))
+		RenderingServer.canvas_item_add_rect(ci, Rect2(left, 0.0, width, 1.0), line.color(grid_color_tick, grid_color_beat, grid_color_bar))
 
 
 func _on_clip_selection_changed(instances: Array[ClipInstance]) -> void:

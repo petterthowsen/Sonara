@@ -61,6 +61,7 @@ var _empty_signature_map := TimeSignatureMap.new()
 
 
 func _emit_scale_changed() -> void:
+	_lines_cache.clear()
 	scale_changed.emit()
 	changed.emit()
 
@@ -422,6 +423,12 @@ func _levels_for(beat: int, bar: int) -> Array[Dictionary]:
 		levels[i]["weight"] = w
 	return levels
 
+## Recent get_visible_grid_lines results at the current scale. The rulers and lanes of a view ask
+## for the same lines in the same frame.
+var _lines_cache: Dictionary = {}  # Vector4 -> Array[GridLine]
+const LINES_CACHE_SIZE := 8
+
+
 func get_visible_grid_lines(start_x: float, end_x: float, offset_x: float = 0.0, use_scroll: bool = true) -> Array[GridLine]:
 	"""
 	Generate grid lines for the visible range.
@@ -429,12 +436,18 @@ func get_visible_grid_lines(start_x: float, end_x: float, offset_x: float = 0.0,
 	offset_x is horizontal offset (e.g., piano keyboard width).
 	use_scroll: if true, adjust for scroll_position (for fixed overlays like Ruler). If false, don't adjust (for scrolled content like Timeline).
 	Returns array of GridLine objects ready for drawing. Each tick appears once, at the
-	coarsest level it falls on; see _levels_for.
+	coarsest level it falls on; see _levels_for. The array is shared: don't modify it.
 	"""
-	var lines: Array[GridLine] = []
-
 	# Convert to ticks, accounting for scroll position if requested
 	var scroll_offset = scroll_position if use_scroll else 0.0
+	var key := Vector4(start_x, end_x, offset_x, scroll_offset)
+	var cached = _lines_cache.get(key)
+	if cached != null:
+		return cached
+	var lines: Array[GridLine] = []
+	if _lines_cache.size() >= LINES_CACHE_SIZE:
+		_lines_cache.clear()
+	_lines_cache[key] = lines
 	var start_ticks = pixels_to_ticks(start_x + scroll_offset)
 	var end_ticks = pixels_to_ticks(end_x + scroll_offset)
 

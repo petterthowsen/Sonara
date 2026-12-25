@@ -64,7 +64,7 @@ func refresh(refs: Variant = null) -> void:
 		else:
 			context_dirty = true
 	if context_dirty and context_layer != null:
-		context_layer.queue_redraw()
+		context_layer.redraw_notes()
 	if editor != null:
 		editor.notes_refreshed.emit()
 

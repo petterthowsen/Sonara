@@ -743,21 +743,29 @@ func _average_track_height() -> float:
 	return total / current_project.tracks.size()
 
 
+## True while _apply_track_heights writes every track's height.
+var _applying_track_heights := false
+
+
 func _apply_track_heights(new_height: int) -> void:
 	"""Apply the given height to all tracks (called during smooth zoom interpolation)."""
 	if not current_project:
 		return
 
-	# Update all tracks to the new height
+	# Update all tracks to the new height. Every one of them emits height_changed; the content
+	# height sums all rows, so it is synced once after the loop instead of once per track.
+	_applying_track_heights = true
 	for track in current_project.tracks:
 		track.height = new_height
+	_applying_track_heights = false
 
 	# Force UI update by triggering track item refresh
 	if track_list:
 		for child in track_list.get_children():
 			if child is TrackItem and child.track:
 				child.custom_minimum_size.y = child.track.height
-	_sync_arranger_content_height()
+	# Only heights changed, so the timeline's current rows are still the right ones.
+	_sync_arranger_content_height(timeline.get_rows())
 
 
 func _update_ruler() -> void:
@@ -1108,18 +1116,23 @@ func _ensure_selection_bounds_overlay() -> void:
 ## Keep the scroll child at least as tall as the viewport and as the stacked rows. Only rows the
 ## arranger shows count: summing every track would leave blank scroll space for children of
 ## collapsed folders and hidden tracks.
-func _sync_arranger_content_height() -> void:
+## `rows` saves building the row order when the caller already has it.
+func _sync_arranger_content_height(rows: Array = []) -> void:
 	if not v_scroll or not h_split:
 		return
 	var rows_h := 0.0
 	if current_project:
-		for row in AutomationRowOrder.build(current_project):
+		if rows.is_empty():
+			rows = AutomationRowOrder.build(current_project)
+		for row in rows:
 			rows_h += AutomationRowOrder.base_height(row)
 	h_split.custom_minimum_size.y = maxi(int(rows_h), int(v_scroll.size.y))
 
 
 ## Track height changes must grow the scroll content or separator-drag fights the layout.
 func _on_track_height_changed_for_layout(_new_height: int) -> void:
+	if _applying_track_heights:
+		return
 	_sync_arranger_content_height()
 
 

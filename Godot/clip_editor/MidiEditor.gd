@@ -410,7 +410,7 @@ func _ready():
 	# Anything that changes what value_stems() returns marks the cache stale (see value_stems).
 	for sig: Signal in [note_selection.changed, note_selection.set_changed, lane_layout.changed, scale_context.changed,
 			context_layer.notes_changed, context_layer.content_extent_changed, context_layer.track_recolored,
-			h_scroll.get_h_scroll_bar().value_changed, focus_track_changed]:
+			focus_track_changed]:
 		sig.connect(mark_stems_dirty)
 	
 	context_layer.name = "ContextNotes"
@@ -531,6 +531,9 @@ func _process(delta: float):
 	if context_layer.view_rect != on_screen:
 		context_layer.view_rect = on_screen
 		note_track_picker.clear_hover()  # the notes moved away from under the pointer
+	for editor in note_editors:
+		if editor:
+			editor.set_view(on_screen)
 	_sync_reference_band()
 
 	# Update playhead position based on scroll/zoom
@@ -1820,7 +1823,6 @@ func _update_selection_overlays() -> void:
 
 func _on_grid_helper_changed() -> void:
 	"""Called when grid_helper properties change (zoom, scroll, time signature, etc.)"""
-	mark_stems_dirty()
 	_update_playhead_position()
 	_update_selection_overlays()
 	_check_scroll_growth()
@@ -2017,31 +2019,62 @@ func _emit_key_column_width() -> void:
 
 ## One entry per visible, editable note shown by the note editors, plus one per selected note
 ## the editors do not show (another track's), for the value lanes: visual (null for those),
-## note_data, clip, color, ghost, selected, x_start and x_end. x are in the coordinates of the
-## HScroll (its scrolled content is shifted, so the scroll is included). A stem is a ghost when
+## note_data, clip, color, ghost, selected, x_start and x_end. x are in content coordinates, so
+## scrolling doesn't rebuild them; add stems_offset() for the HScroll's coordinates. A stem is a ghost when
 ## it is a loop repeat or another instance's visual of a note already listed.
 func value_stems() -> Array[Dictionary]:
-	# Built at most once per frame and per change: every lane asks several times a frame.
-	var frame := Engine.get_process_frames()
-	if not _stems_dirty and frame == _stems_frame:
+	# Built once per change: every lane asks several times a frame, and scrolling changes nothing.
+	var key := _stems_state()
+	if not _stems_dirty and key == _stems_key and _stems_cover_view():
 		return _stems_cache
 	stems_builds += 1
 	_stems_cache = _build_value_stems()
-	_stems_frame = frame
+	_stems_key = key
 	_stems_dirty = false
 	return _stems_cache
 
 
+## Where the content the stems are placed in starts, in the HScroll's coordinates.
+func stems_offset() -> float:
+	return -float(h_scroll.scroll_horizontal)
+
+
 var _stems_cache: Array[Dictionary] = []
-var _stems_frame := -1
+var _stems_key: Array = []
 var _stems_dirty := true
+## Song ticks the off-focus stems were built for, or no length when there are none.
+var _stems_range := Vector2i.ZERO
+
+
+## Changes whenever a note visual was placed, added, removed or recolored, or the zoom moved.
+## Covers what doesn't go through mark_stems_dirty (a drag moves the visuals directly).
+func _stems_state() -> Array:
+	var state: Array = [track_mode, grid_helper.pixels_per_beat if grid_helper else 0.0]
+	for editor in note_editors:
+		if editor:
+			state.append_array([editor.reposition_calls, editor.get_child_count(), editor.note_color])
+	return state
+
+
+## False once the view has left the range the off-focus stems were built for.
+func _stems_cover_view() -> bool:
+	if _stems_range.y <= _stems_range.x:
+		return true
+	var view := _view_ticks()
+	return view.x >= _stems_range.x and view.y <= _stems_range.y
+
+
+func _view_ticks() -> Vector2i:
+	return Vector2i(grid_helper.pixels_to_ticks(context_layer.view_rect.position.x),
+			grid_helper.pixels_to_ticks(context_layer.view_rect.end.x))
+
 
 ## Test hook: how many times the stems were built.
 var stems_builds := 0
 
 
-## The cached stems are out of date (the selection, the notes, the layout, the scroll, the
-## tracks or their colours changed). The frame stamp covers anything that is missed.
+## The cached stems are out of date (the selection, the notes, the layout, the tracks or their
+## colours changed).
 func mark_stems_dirty(..._args) -> void:
 	_stems_dirty = true
 
@@ -2050,13 +2083,14 @@ func _build_value_stems() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var seen: Dictionary = {}
 	var folded := lane_layout.is_drum()
+	_stems_range = Vector2i.ZERO
 	for editor in note_editors:
 		if editor == null:
 			continue
 		var color: Color = editor.note_color if track_mode else Color(0.3, 0.6, 0.9)
 		for vn in editor.get_all_visual_notes():
 			var nd := vn.midi_note_data
-			var x0 := editor.position.x + vn.position.x  # the editor's own position already carries the scroll
+			var x0 := vn.position.x
 			var x1 := x0 + (editor.ticks_to_pixels(nd.duration_ticks) if folded else vn.size.x)
 			var ghost := vn.repeat_pass > 0 or seen.has(nd)
 			seen[nd] = true
@@ -2094,17 +2128,19 @@ func _append_off_focus_stems(out: Array[Dictionary]) -> void:
 		for ci in t.clip_instances:
 			if ci != null and clips.has(ci.clip):
 				clips[ci.clip].append(ci)
-	var first_tick := grid_helper.pixels_to_ticks(context_layer.view_rect.position.x)
-	var last_tick := grid_helper.pixels_to_ticks(context_layer.view_rect.end.x)
 	# Stems are only made a screen either side of the view: the lane draws what is on screen, and
 	# edits reach the selected notes beyond it through the selection (see ValueLaneStemArea).
-	var margin := last_tick - first_tick
+	var view := _view_ticks()
+	var margin := view.y - view.x
+	var first_tick := view.x - margin
+	var last_tick := view.y + margin
+	_stems_range = Vector2i(first_tick, last_tick)
 	var passes_of := {}  # ClipInstance -> Array[Vector3i]
 	for ref in off:
 		var nd := ref.data
 		var c := ref.clip
 		var ref_start := ref.instance.content_origin_ticks() + nd.start_tick
-		if ref_start > last_tick + margin or ref_start + nd.duration_ticks < first_tick - margin:
+		if ref_start > last_tick or ref_start + nd.duration_ticks < first_tick:
 			continue
 		for ci: ClipInstance in clips[c]:
 			var main: bool = ci == ref.instance
@@ -2128,7 +2164,7 @@ func _append_off_focus_stems(out: Array[Dictionary]) -> void:
 
 
 func _off_focus_stem(editor: NoteEditor, nd: MidiNoteData, c: Clip, t: Track, rect: Rect2, ghost: bool, folded: bool) -> Dictionary:
-	var x0 := editor.position.x + rect.position.x
+	var x0 := rect.position.x
 	return {
 		"visual": null,
 		"note_data": nd,

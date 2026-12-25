@@ -178,7 +178,6 @@ func _update_clip_sizes(height: int = -1) -> void:
 	var clip_height = height if height > 0 else int(size.y)
 	for clip_instance in clip_instances:
 		if clip_instance:
-			clip_instance.custom_minimum_size.y = clip_height
 			clip_instance.size.y = clip_height
 
 
@@ -190,6 +189,8 @@ func _update_clip_positions() -> void:
 
 func _update_clip_positions_body() -> void:
 	"""Update positions and widths of all clips based on current zoom."""
+	# Clips are placed by position and size alone: the track is no container, and a minimum size
+	# would add a layout pass per clip and zoom step.
 	for clip_ui in clip_instances:
 		if clip_ui and clip_ui.clip_instance and timeline:
 			var inst = clip_ui.clip_instance
@@ -197,7 +198,6 @@ func _update_clip_positions_body() -> void:
 			var width = timeline.ticks_to_pixels(inst.duration_ticks)
 
 			clip_ui.position.x = start_x
-			clip_ui.custom_minimum_size.x = width
 			clip_ui.size.x = width
 
 
@@ -328,7 +328,6 @@ func _on_clip_instance_added(instance: ClipInstance) -> void:
 
 	# Set size to match track height
 	var clip_height = int(size.y) if size.y > 0 else 60
-	clip_ui.custom_minimum_size.y = clip_height
 	clip_ui.size.y = clip_height
 
 

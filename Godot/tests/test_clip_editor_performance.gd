@@ -27,6 +27,7 @@ func run_tests() -> void:
 	await _test_note_id_index()
 	await _test_value_lane_visible()
 	await _test_reference_track_scroll()
+	await _test_scroll_reuses_what_is_drawn()
 
 
 func _typed_tracks(items: Array) -> Array:
@@ -293,3 +294,48 @@ func _scroll_frames_usec(midi: Object, from_px: int) -> float:
 	OS.low_processor_usage_mode = low
 	OS.low_processor_usage_mode_sleep_usec = sleep
 	return usec
+
+
+## Issue 167: a scroll step keeps the lane stems and the context notes. Notes scrolled far off
+## screen are hidden, but the editor still finds them.
+func _test_scroll_reuses_what_is_drawn() -> void:
+	var ctx := await _setup()
+	var midi: Object = ctx.midi
+	var editor: Object = midi.get_active_note_editor()
+	var note: VisualNote = editor.get_all_visual_notes()[0]
+	midi.target_scroll_vertical = note.position.y - 200.0
+	midi.scroll_vertical = roundi(midi.target_scroll_vertical)
+	await process_frame
+	await process_frame
+	midi.value_stems()
+	var builds: int = midi.stems_builds
+	var draws: int = midi.context_layer.draws
+	for i in 5:
+		midi.target_scroll_horizontal = 20.0 * (i + 1)
+		midi.h_scroll.scroll_horizontal = 20 * (i + 1)
+		midi.grid_helper.scroll_position = midi.h_scroll.scroll_horizontal
+		await process_frame
+		midi.value_stems()
+	_assert(midi.stems_builds == builds, "scrolling builds no stems (%d builds)" % (midi.stems_builds - builds))
+	_assert(midi.context_layer.draws == draws, "a short scroll redraws no context notes (%d draws)" % (midi.context_layer.draws - draws))
+
+	_assert(note.visible, "a note on screen is shown")
+	var far: int = int(midi.h_scroll.size.x * 3.0)
+	editor.custom_minimum_size.x = far * 2.0
+	await process_frame
+	midi.target_scroll_horizontal = far
+	midi.h_scroll.scroll_horizontal = far
+	midi.grid_helper.scroll_position = midi.h_scroll.scroll_horizontal
+	await process_frame
+	await process_frame
+	_assert(not note.visible and note.plays, "a note far off screen is hidden but still plays")
+	_assert(note in editor.get_all_visual_notes(), "the editor still lists it")
+	_assert(editor._get_note_at_position(note.get_rect().get_center()) == note, "hit-testing still finds it")
+	midi.target_scroll_horizontal = 0.0
+	midi.h_scroll.scroll_horizontal = 0
+	midi.grid_helper.scroll_position = 0.0
+	await process_frame
+	await process_frame
+	_assert(note.visible, "it shows again when scrolled back")
+	ctx.clip_editor.queue_free()
+	await process_frame

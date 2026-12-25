@@ -685,7 +685,7 @@ func _get_notes_in_box(box_rect: Rect2) -> Array[VisualNote]:
 	"""Find all visual notes that intersect with the given box."""
 	var notes: Array[VisualNote] = []
 	for child in get_children():
-		if child is VisualNote and child.visible and not child.is_pending:
+		if child is VisualNote and child.plays and not child.is_pending:
 			var note_rect = Rect2(child.position, child.size)
 			if box_rect.intersects(note_rect):
 				notes.append(child)
